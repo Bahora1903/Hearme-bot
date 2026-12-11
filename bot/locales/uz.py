@@ -8,7 +8,8 @@ STRINGS: dict[str, str] = {
         "• <b>Instagram</b> — post, Reels, IGTV + audio\n"
         "• <b>TikTok</b>, <b>Snapchat</b>, <b>Likee</b> — video + audio\n"
         "• <b>YouTube</b> — video, Shorts + audio\n"
-        "• <b>Pinterest</b> &amp; <b>Threads</b> — video va rasm\n\n"
+        "• <b>Pinterest</b> &amp; <b>Threads</b> — video va rasm\n"
+        "• <b>X, VK, Reddit, Vimeo</b> &amp; to'g'ridan-to'g'ri video havolalar (<code>.mp4</code>)\n\n"
         "<b>🎧 Aqlli Shazam va vositalar</b>\n"
         "• Qo'shiq nomi, ijrochi yoki matn bo'yicha qidiruv\n"
         "• Ovozli xabar, audio, video va dumaloqdan aniqlash\n"
@@ -70,7 +71,7 @@ STRINGS: dict[str, str] = {
     "lyrics_header": "📝 <b>{artist} — {title}</b>\n\n",
     "round_prompt": (
         "⭕️ <b>Dumaloq video konverteri</b>\n\n"
-        "Dumaloq video xabarga aylantirish uchun video yuboring "
+        "Dumaloq video xabarga aylantirish uchun video yoki <b>video havolasini</b> yuboring, "
         "yoki mavjud videoga <code>/round</code> deb reply qiling.\n\n"
         "<blockquote>• Davomiyligi: 60 soniyagacha\n"
         "• 1:1 kvadrat kadr avtomatik qo'llanadi</blockquote>"

@@ -42,19 +42,28 @@ from bot.utils.text import (
     format_platform_badge,
     truncate_text,
 )
-from bot.utils.url_parser import ParsedMediaUrl, Platform, extract_supported_url
+from bot.utils.url_parser import (
+    ParsedMediaUrl,
+    Platform,
+    extract_any_media_url,
+)
 
 logger = logging.getLogger(__name__)
 router = Router(name="downloader")
 
 
 class SupportedUrlFilter(BaseFilter):
-    """Match messages containing a supported social network URL."""
+    """Match messages containing a social media, direct video, or web media URL."""
 
     async def __call__(self, message: Message) -> dict[str, ParsedMediaUrl] | bool:
         raw = message.text or message.caption or ""
-        parsed = extract_supported_url(raw)
+        parsed = extract_any_media_url(raw)
         if parsed is None:
+            return False
+        if (
+            message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+            and parsed.platform == Platform.WEB
+        ):
             return False
         return {"parsed_url": parsed}
 
@@ -228,6 +237,10 @@ async def on_supported_url(
                                 media=FSInputFile(item.file_path),
                                 caption=item_caption,
                                 parse_mode="HTML" if item_caption else None,
+                                width=item.width,
+                                height=item.height,
+                                duration=item.duration,
+                                supports_streaming=True,
                             )
                         )
                 sent_list = await message.reply_media_group(media_group)
@@ -277,6 +290,10 @@ async def on_supported_url(
                         caption=caption,
                         reply_markup=markup,
                         parse_mode="HTML",
+                        width=item.width,
+                        height=item.height,
+                        duration=item.duration,
+                        supports_streaming=True,
                     )
                     fid = sent.video.file_id if sent.video else ""
 

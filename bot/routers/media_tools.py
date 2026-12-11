@@ -1,4 +1,4 @@
-"""Media tools router: /round video-to-circle converter."""
+"""Media tools router: /round video-to-circle converter (supports video files and URLs)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, FSInputFile, Message
@@ -22,13 +22,17 @@ from bot.keyboards import (
 from bot.locales import t
 from bot.services import (
     ActionStore,
+    DownloadError,
     FFmpegMissingError,
     FFmpegTools,
+    FileTooLargeError,
     MediaDownloader,
+    PrivateMediaError,
 )
 from bot.utils.loading import loading_indicator, safe_edit_or_answer
 from bot.utils.temp_files import temp_task_dir
-from bot.utils.url_parser import Platform
+from bot.utils.text import format_platform_badge
+from bot.utils.url_parser import ParsedMediaUrl, Platform, extract_any_media_url
 
 logger = logging.getLogger(__name__)
 router = Router(name="media_tools")
@@ -96,12 +100,77 @@ async def _convert_and_send_round(
                 await loader.fail(t(lang, "round_failed"))
 
 
+async def _convert_url_to_round(
+    message: Message,
+    parsed: ParsedMediaUrl,
+    ffmpeg: FFmpegTools,
+    downloader: MediaDownloader,
+    settings: Settings,
+    lang: str,
+) -> None:
+    if not ffmpeg.is_available():
+        await message.reply(t(lang, "round_ffmpeg_missing"), parse_mode="HTML")
+        return
+
+    badge = format_platform_badge(parsed.platform.value)
+    async with loading_indicator(
+        bot=message.bot,
+        chat_id=message.chat.id,
+        title=t(lang, "converting_round"),
+        subtitle=t(lang, "loading_step_fetching"),
+        chat_action=ChatAction.UPLOAD_VIDEO_NOTE,
+        reply_to_message=message,
+    ) as loader:
+        async with temp_task_dir(settings.temp_path) as tmp_dir:
+            try:
+                res = await downloader.download_media(parsed.url, parsed.platform, tmp_dir)
+                video_item = next((i for i in res.items if i.media_type == "video"), None)
+                if video_item is None:
+                    await loader.fail(t(lang, "round_no_video"))
+                    return
+                await loader.set_stage(2, t(lang, "loading_step_round_encode"))
+                out_path = tmp_dir / "video_note.mp4"
+                await ffmpeg.convert_to_video_note(video_item.file_path, out_path)
+                if out_path.stat().st_size > settings.max_file_size_bytes:
+                    await loader.fail(
+                        t(
+                            lang,
+                            "download_error_too_large",
+                            size_mb=out_path.stat().st_size / (1024 * 1024),
+                            limit_mb=settings.max_file_size_mb,
+                        )
+                    )
+                    return
+                await loader.set_stage(3, t(lang, "loading_step_uploading"))
+                await message.reply_video_note(FSInputFile(out_path))
+            except PrivateMediaError:
+                await loader.fail(t(lang, "download_error_private"))
+            except FileTooLargeError as exc:
+                await loader.fail(
+                    t(
+                        lang,
+                        "download_error_too_large",
+                        size_mb=exc.size_bytes / (1024 * 1024),
+                        limit_mb=settings.max_file_size_mb,
+                    )
+                )
+            except DownloadError:
+                await loader.fail(t(lang, "download_error_generic", platform=badge))
+            except FFmpegMissingError:
+                await loader.fail(t(lang, "round_ffmpeg_missing"))
+            except Exception as exc:
+                logger.warning("Failed to convert URL to round: %s", exc)
+                await loader.fail(t(lang, "round_failed"))
+
+
 @router.message(Command("round"))
 async def cmd_round(
     message: Message,
+    command: CommandObject,
     state: FSMContext,
     bot: Bot,
     ffmpeg: FFmpegTools,
+    downloader: MediaDownloader,
     settings: Settings,
     lang: str = "ru",
 ) -> None:
@@ -111,6 +180,14 @@ async def cmd_round(
             await state.clear()
             await _convert_and_send_round(message, bot, ffmpeg, settings, file_id, lang)
             return
+        rep_text = message.reply_to_message.text or message.reply_to_message.caption or ""
+        parsed_rep = extract_any_media_url(rep_text)
+        if parsed_rep is not None:
+            await state.clear()
+            await _convert_url_to_round(
+                message, parsed_rep, ffmpeg, downloader, settings, lang
+            )
+            return
         await message.reply(t(lang, "round_no_video"), parse_mode="HTML")
         return
 
@@ -119,6 +196,15 @@ async def cmd_round(
         await state.clear()
         await _convert_and_send_round(message, bot, ffmpeg, settings, file_id, lang)
         return
+
+    if command.args:
+        parsed_arg = extract_any_media_url(command.args)
+        if parsed_arg is not None:
+            await state.clear()
+            await _convert_url_to_round(
+                message, parsed_arg, ffmpeg, downloader, settings, lang
+            )
+            return
 
     await state.set_state(RoundState.waiting_video)
     await message.reply(
@@ -149,15 +235,24 @@ async def on_round_waiting_video(
     state: FSMContext,
     bot: Bot,
     ffmpeg: FFmpegTools,
+    downloader: MediaDownloader,
     settings: Settings,
     lang: str = "ru",
 ) -> None:
     file_id = _extract_video_file_id(message)
-    if not file_id:
-        await message.reply(t(lang, "round_no_video"), parse_mode="HTML")
+    if file_id:
+        await state.clear()
+        await _convert_and_send_round(message, bot, ffmpeg, settings, file_id, lang)
         return
-    await state.clear()
-    await _convert_and_send_round(message, bot, ffmpeg, settings, file_id, lang)
+
+    raw_text = message.text or message.caption or ""
+    parsed = extract_any_media_url(raw_text)
+    if parsed is not None:
+        await state.clear()
+        await _convert_url_to_round(message, parsed, ffmpeg, downloader, settings, lang)
+        return
+
+    await message.reply(t(lang, "round_no_video"), parse_mode="HTML")
 
 
 @router.callback_query(MediaActionCb.filter(F.action == "rnd"))

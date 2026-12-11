@@ -8,7 +8,8 @@ STRINGS: dict[str, str] = {
         "• <b>Instagram</b> — posts, Reels, IGTV + audio\n"
         "• <b>TikTok</b>, <b>Snapchat</b>, <b>Likee</b> — video + audio\n"
         "• <b>YouTube</b> — videos, Shorts + audio\n"
-        "• <b>Pinterest</b> &amp; <b>Threads</b> — videos &amp; photos\n\n"
+        "• <b>Pinterest</b> &amp; <b>Threads</b> — videos &amp; photos\n"
+        "• <b>X, VK, Reddit, Vimeo</b> &amp; direct video links (<code>.mp4</code>)\n\n"
         "<b>🎧 Smart Shazam &amp; Tools</b>\n"
         "• Search by song title, artist, or lyrics\n"
         "• Recognize from voice, audio, video, or video note\n"
@@ -70,7 +71,7 @@ STRINGS: dict[str, str] = {
     "lyrics_header": "📝 <b>{artist} — {title}</b>\n\n",
     "round_prompt": (
         "⭕️ <b>Round Video Note Converter</b>\n\n"
-        "Send a video to turn it into a circular video note, "
+        "Send a video or a <b>video link</b> to turn it into a circular video note, "
         "or reply <code>/round</code> to an existing video.\n\n"
         "<blockquote>• Max duration: 60 seconds\n"
         "• 1:1 square crop is applied automatically</blockquote>"

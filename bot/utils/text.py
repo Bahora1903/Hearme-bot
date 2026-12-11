@@ -28,6 +28,14 @@ _PLATFORM_LABELS: dict[str, str] = {
     "likee": "✨ Likee",
     "pinterest": "📌 Pinterest",
     "threads": "🧵 Threads",
+    "x": "𝕏 X (Twitter)",
+    "vk": "🎬 VK",
+    "reddit": "🟠 Reddit",
+    "facebook": "📘 Facebook",
+    "vimeo": "🎞 Vimeo",
+    "twitch": "💜 Twitch",
+    "direct": "🎞 Direct Video",
+    "web": "🌐 Web",
 }
 
 

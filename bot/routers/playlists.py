@@ -36,7 +36,7 @@ from bot.utils.text import (
     split_text_chunks,
     truncate_text,
 )
-from bot.utils.url_parser import extract_supported_url
+from bot.utils.url_parser import extract_any_media_url
 
 logger = logging.getLogger(__name__)
 router = Router(name="playlists")
@@ -328,7 +328,7 @@ async def on_playlist_item(
                 )
             return
 
-        parsed = extract_supported_url(vitem.source_url)
+        parsed = extract_any_media_url(vitem.source_url)
         if parsed is None:
             await callback.message.answer(t(lang, "item_not_found"))
             return
@@ -363,7 +363,13 @@ async def on_playlist_item(
                         )
                     else:
                         await callback.message.answer_video(
-                            FSInputFile(first.file_path), caption=caption, parse_mode="HTML"
+                            FSInputFile(first.file_path),
+                            caption=caption,
+                            parse_mode="HTML",
+                            width=first.width,
+                            height=first.height,
+                            duration=first.duration,
+                            supports_streaming=True,
                         )
                 except Exception as exc:
                     logger.warning("Playlist video playback failed: %s", exc)
@@ -392,7 +398,7 @@ async def on_playlist_item(
                     if vitem.file_id:
                         await bot.download(vitem.file_id, destination=src_path)
                     else:
-                        parsed = extract_supported_url(vitem.source_url)
+                        parsed = extract_any_media_url(vitem.source_url)
                         if parsed is None:
                             raise RuntimeError("Invalid source URL")
                         res = await downloader.download_media(

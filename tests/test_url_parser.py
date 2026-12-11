@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from bot.utils.url_parser import Platform, extract_supported_url
+from bot.utils.url_parser import (
+    Platform,
+    extract_any_media_url,
+    extract_supported_url,
+    is_public_http_url,
+)
 
 
 @pytest.mark.parametrize(
@@ -70,3 +75,27 @@ def test_extract_unsupported_url_returns_none() -> None:
     assert extract_supported_url("https://example.com/video.mp4") is None
     assert extract_supported_url("just a song title") is None
     assert extract_supported_url("") is None
+
+
+def test_extract_any_media_url_and_ssrf_guard() -> None:
+    direct = extract_any_media_url("Watch https://cdn.example.com/clips/demo.mp4?token=1")
+    assert direct is not None
+    assert direct.platform == Platform.DIRECT
+    assert direct.url == "https://cdn.example.com/clips/demo.mp4?token=1"
+
+    x_post = extract_any_media_url("https://x.com/user/status/123456")
+    assert x_post is not None
+    assert x_post.platform == Platform.TWITTER
+
+    vk_vid = extract_any_media_url("https://vk.com/video-123_456")
+    assert vk_vid is not None
+    assert vk_vid.platform == Platform.VK
+
+    web_vid = extract_any_media_url("https://example.org/watch/123")
+    assert web_vid is not None
+    assert web_vid.platform == Platform.WEB
+
+    assert extract_any_media_url("http://127.0.0.1/video.mp4") is None
+    assert extract_any_media_url("http://localhost:8080/test.mp4") is None
+    assert not is_public_http_url("http://192.168.1.1/file.mp4")
+    assert extract_any_media_url("just a song title") is None

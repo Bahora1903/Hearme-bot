@@ -30,6 +30,7 @@ from bot.services import (
 from bot.utils.loading import loading_indicator
 from bot.utils.temp_files import temp_task_dir
 from bot.utils.text import escape_html, format_duration, split_text_chunks
+from bot.utils.url_parser import extract_any_media_url
 
 logger = logging.getLogger(__name__)
 router = Router(name="shazam")
@@ -351,6 +352,8 @@ async def on_private_text_shazam(
 ) -> None:
     query = (message.text or "").strip()
     if len(query) < 2 or len(query) > 300:
+        return
+    if extract_any_media_url(query) is not None:
         return
     await _run_text_search(
         message,

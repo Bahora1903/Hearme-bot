@@ -27,7 +27,7 @@ from bot.utils.url_parser import Platform
 logger = logging.getLogger(__name__)
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
+_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 _AUDIO_EXTS = {".mp3", ".m4a", ".ogg", ".opus", ".wav"}
 
 _OG_VIDEO_RE = re.compile(
@@ -98,6 +98,8 @@ class MediaDownloader:
                         "preferredquality": "192",
                     }
                 ]
+            else:
+                opts["merge_output_format"] = "mp4"
         if self._settings.ytdlp_cookies_file:
             cookies = Path(self._settings.ytdlp_cookies_file)
             if cookies.is_file():
@@ -161,6 +163,73 @@ class MediaDownloader:
                 items.append(MediaItem(file_path=path, media_type="audio", title=fallback_title))
         return items
 
+    async def _fallback_direct_media_download(
+        self, url: str, dest_dir: Path
+    ) -> tuple[str, list[MediaItem]]:
+        """Stream-download a direct media file URL (e.g., .mp4/.mov/.webm) within size limit."""
+        limit = self._settings.max_file_size_bytes
+        timeout = aiohttp.ClientTimeout(total=self._settings.download_timeout_sec)
+        async with self._session.get(
+            url, headers=_BROWSER_HEADERS, timeout=timeout, allow_redirects=True
+        ) as resp:
+            if resp.status in (401, 403, 404):
+                raise PrivateMediaError(f"HTTP {resp.status}")
+            if resp.status >= 400:
+                raise DownloadError(f"HTTP {resp.status}")
+
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            url_path = Path(urlparse(str(resp.url)).path)
+            suffix = url_path.suffix.lower()
+
+            media_type: str | None = None
+            if ctype.startswith("video/"):
+                media_type = "video"
+                if suffix not in _VIDEO_EXTS:
+                    suffix = ".mp4"
+            elif ctype.startswith("audio/"):
+                media_type = "audio"
+                if suffix not in _AUDIO_EXTS:
+                    suffix = ".mp3"
+            elif ctype.startswith("image/"):
+                media_type = "photo"
+                if suffix not in _IMAGE_EXTS:
+                    suffix = ".jpg"
+            elif ctype in ("", "application/octet-stream", "binary/octet-stream"):
+                if suffix in _VIDEO_EXTS:
+                    media_type = "video"
+                elif suffix in _AUDIO_EXTS:
+                    media_type = "audio"
+                elif suffix in _IMAGE_EXTS:
+                    media_type = "photo"
+
+            if media_type is None:
+                return "", []
+
+            if resp.content_length and resp.content_length > limit:
+                raise FileTooLargeError(resp.content_length, limit)
+
+            raw_name = url_path.stem.strip()
+            title = html.unescape(raw_name)[:180] if raw_name else "Video"
+            out_path = dest_dir / f"direct_01{suffix}"
+
+            total_bytes = 0
+            try:
+                with out_path.open("wb") as fh:
+                    async for chunk in resp.content.iter_chunked(65536):
+                        total_bytes += len(chunk)
+                        if total_bytes > limit:
+                            raise FileTooLargeError(total_bytes, limit)
+                        fh.write(chunk)
+            except FileTooLargeError:
+                out_path.unlink(missing_ok=True)
+                raise
+
+            if total_bytes == 0:
+                out_path.unlink(missing_ok=True)
+                return "", []
+
+            return title, [MediaItem(file_path=out_path, media_type=media_type, title=title)]
+
     async def _fallback_opengraph_download(
         self, url: str, dest_dir: Path
     ) -> tuple[str, list[MediaItem]]:
@@ -172,6 +241,9 @@ class MediaDownloader:
                 raise PrivateMediaError(f"HTTP {resp.status}")
             if resp.status >= 400:
                 raise DownloadError(f"HTTP {resp.status}")
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "html" not in ctype and "xml" not in ctype and ctype:
+                return "Media", []
             page_html = await resp.text(errors="ignore")
 
         title_match = _OG_TITLE_RE.search(page_html)
@@ -214,27 +286,57 @@ class MediaDownloader:
         quality: str = "best",
         include_audio: bool = False,
     ) -> DownloadResult:
-        """Download video/photo(s) from the given platform URL."""
+        """Download video/photo(s) from the given platform or direct URL."""
         async with self._semaphore:
             title = f"{platform.value} Media"
-            ydl_opts = self._build_ydl_opts(
-                dest_dir, format_spec=self._select_video_format(quality)
-            )
+            items: list[MediaItem] = []
             ydl_error: Exception | None = None
-            try:
-                info = await asyncio.wait_for(
-                    asyncio.to_thread(self._run_ytdlp_sync, url, ydl_opts),
-                    timeout=self._settings.download_timeout_sec,
-                )
-                title = str(info.get("title") or title)[:180]
-            except asyncio.TimeoutError as exc:
-                ydl_error = DownloadError("Download timed out")
-                logger.warning("yt-dlp timeout for %s: %s", url, exc)
-            except Exception as exc:
-                ydl_error = self._classify_ydl_error(exc)
-                logger.info("yt-dlp failed for %s (%s): %s", platform, url, exc)
 
-            items = self._collect_media_items(dest_dir, title)
+            if platform == Platform.DIRECT:
+                try:
+                    direct_title, direct_items = await self._fallback_direct_media_download(
+                        url, dest_dir
+                    )
+                    if direct_items:
+                        title = direct_title[:180]
+                        items = direct_items
+                except FileTooLargeError:
+                    raise
+                except Exception as exc:
+                    ydl_error = exc
+                    logger.debug("Direct download failed for %s: %s", url, exc)
+
+            if not items:
+                ydl_opts = self._build_ydl_opts(
+                    dest_dir, format_spec=self._select_video_format(quality)
+                )
+                try:
+                    info = await asyncio.wait_for(
+                        asyncio.to_thread(self._run_ytdlp_sync, url, ydl_opts),
+                        timeout=self._settings.download_timeout_sec,
+                    )
+                    title = str(info.get("title") or title)[:180]
+                except asyncio.TimeoutError as exc:
+                    ydl_error = DownloadError("Download timed out")
+                    logger.warning("yt-dlp timeout for %s: %s", url, exc)
+                except Exception as exc:
+                    ydl_error = self._classify_ydl_error(exc)
+                    logger.info("yt-dlp failed for %s (%s): %s", platform, url, exc)
+
+                items = self._collect_media_items(dest_dir, title)
+
+            if not items and platform != Platform.DIRECT:
+                try:
+                    direct_title, direct_items = await self._fallback_direct_media_download(
+                        url, dest_dir
+                    )
+                    if direct_items:
+                        title = direct_title[:180]
+                        items = direct_items
+                except FileTooLargeError:
+                    raise
+                except Exception as dir_exc:
+                    logger.debug("Direct fallback failed for %s: %s", url, dir_exc)
 
             if not items:
                 try:
@@ -257,6 +359,12 @@ class MediaDownloader:
                 size = item.file_path.stat().st_size
                 max_seen_size = max(max_seen_size, size)
                 if size <= limit:
+                    if item.media_type == "video" and (item.width is None or item.height is None):
+                        w, h, dur = await self._ffmpeg.probe_video_metadata(item.file_path)
+                        item.width = w
+                        item.height = h
+                        if dur is not None:
+                            item.duration = dur
                     valid_items.append(item)
 
             if not valid_items:

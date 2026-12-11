@@ -95,6 +95,54 @@ class FFmpegTools:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
         return bool(stdout.decode("utf-8", errors="ignore").strip())
 
+    async def probe_video_metadata(
+        self, input_path: Path
+    ) -> tuple[int | None, int | None, int | None]:
+        """Return (width, height, duration_sec) via ffprobe, or Nones on failure."""
+        ffprobe = self.resolve_ffprobe()
+        if not ffprobe:
+            return None, None, None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height:format=duration",
+                "-of",
+                "default=noprint_wrappers=1",
+                str(input_path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        except Exception:
+            return None, None, None
+
+        width: int | None = None
+        height: int | None = None
+        duration: int | None = None
+        for line in stdout.decode("utf-8", errors="ignore").splitlines():
+            if "=" not in line:
+                continue
+            key, _, raw_val = line.partition("=")
+            key = key.strip()
+            raw_val = raw_val.strip()
+            if not raw_val or raw_val == "N/A":
+                continue
+            try:
+                if key == "width":
+                    width = int(float(raw_val))
+                elif key == "height":
+                    height = int(float(raw_val))
+                elif key == "duration":
+                    duration = max(1, int(round(float(raw_val))))
+            except ValueError:
+                continue
+        return width, height, duration
+
     async def convert_to_video_note(self, input_path: Path, output_path: Path) -> Path:
         """Convert arbitrary video into a 480x480 1:1 <=60s H.264/AAC MP4 for Telegram video_note."""
         ffmpeg = self.resolve_ffmpeg()

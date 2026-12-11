@@ -9,13 +9,19 @@ from bot.utils.text import (
     split_text_chunks,
     truncate_text,
 )
-from bot.utils.url_parser import Platform, ParsedMediaUrl, extract_supported_url
+from bot.utils.url_parser import (
+    Platform,
+    ParsedMediaUrl,
+    extract_any_media_url,
+    extract_supported_url,
+)
 
 __all__ = [
     "LoadingIndicator",
     "ParsedMediaUrl",
     "Platform",
     "escape_html",
+    "extract_any_media_url",
     "extract_supported_url",
     "format_duration",
     "format_platform_badge",

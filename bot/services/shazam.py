@@ -2,16 +2,39 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import aiohttp
+import yt_dlp
 
 from bot.services.base import TrackInfo
 
 logger = logging.getLogger(__name__)
+
+_CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
+_TITLE_NOISE_RE = re.compile(
+    r"\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?(?:\s*video)?)|"
+    r"mood\s*video|lyric(?:s)?|audio|hd|4k|hq|mv|prod\.?[^\)\]]*)\s*[\)\]]",
+    re.IGNORECASE,
+)
+
+
+def _split_artist_title(raw_title: str, uploader: str | None) -> tuple[str, str]:
+    cleaned = _TITLE_NOISE_RE.sub("", raw_title).strip(" -–—|")
+    for sep in (" — ", " - ", " – "):
+        if sep in cleaned:
+            artist, _, title = cleaned.partition(sep)
+            a_clean = artist.strip()
+            t_clean = title.strip()
+            if a_clean and t_clean:
+                return a_clean[:80], t_clean[:120]
+    fallback_artist = (uploader or "YouTube Music").replace(" - Topic", "").strip()
+    return fallback_artist[:80] or "Music", (cleaned or raw_title)[:120]
 
 
 class ShazamService:
@@ -100,29 +123,102 @@ class ShazamService:
             return None
         return self._parse_shazam_track(track)
 
-    async def search_tracks(self, query: str, limit: int = 8) -> list[TrackInfo]:
-        """Search songs by title, artist, or lyrics snippet."""
-        results: list[TrackInfo] = []
-        shazam = self._get_shazam()
-        if shazam is not None:
-            try:
-                raw = await shazam.search_track(query=query, limit=limit)
-                hits = ((raw or {}).get("tracks") or {}).get("hits") or []
-                for hit in hits:
-                    track_data = hit.get("track") or hit
-                    if isinstance(track_data, dict):
-                        parsed = self._parse_shazam_track(track_data)
-                        if parsed:
-                            results.append(parsed)
-            except Exception as exc:
-                logger.info("Shazam text search fallback triggered for '%s': %s", query, exc)
+    async def close(self) -> None:
+        """Close internal shazamio HTTP client session if initialized."""
+        if self._shazam is not None:
+            client = getattr(self._shazam, "http_client", None)
+            if client is not None and hasattr(client, "close"):
+                try:
+                    await client.close()
+                except Exception:
+                    pass
+            if hasattr(self._shazam, "close"):
+                try:
+                    await self._shazam.close()
+                except Exception:
+                    pass
 
+    @staticmethod
+    def _ytdlp_search_sync(query: str, limit: int) -> list[dict[str, Any]]:
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": True,
+            "noplaylist": True,
+            "socket_timeout": 12,
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False) or {}
+        entries = info.get("entries") or []
+        return [e for e in entries if isinstance(e, dict)]
+
+    async def _search_youtube_tracks(self, query: str, limit: int) -> list[TrackInfo]:
+        try:
+            entries = await asyncio.wait_for(
+                asyncio.to_thread(self._ytdlp_search_sync, query, limit),
+                timeout=15,
+            )
+        except Exception as exc:
+            logger.info("YouTube track search fallback error for '%s': %s", query, exc)
+            return []
+
+        tracks: list[TrackInfo] = []
+        for entry in entries:
+            raw_title = str(entry.get("title") or "").strip()
+            if not raw_title:
+                continue
+            dur = entry.get("duration")
+            if isinstance(dur, (int, float)) and dur > 900:
+                continue
+            vid_id = str(entry.get("id") or "")
+            yt_url = entry.get("webpage_url") or entry.get("url")
+            if not yt_url and vid_id:
+                yt_url = f"https://www.youtube.com/watch?v={vid_id}"
+            if not yt_url:
+                continue
+
+            artist, title = _split_artist_title(
+                raw_title, entry.get("channel") or entry.get("uploader")
+            )
+            thumbs = entry.get("thumbnails") or []
+            cover = entry.get("thumbnail")
+            if not cover and isinstance(thumbs, list) and thumbs:
+                last_t = thumbs[-1]
+                if isinstance(last_t, dict):
+                    cover = last_t.get("url")
+
+            tracks.append(
+                TrackInfo(
+                    track_key=f"yt_{vid_id or abs(hash(yt_url))}",
+                    title=title,
+                    artist=artist,
+                    duration=int(dur) if isinstance(dur, (int, float)) and dur > 0 else None,
+                    cover_url=str(cover) if cover else None,
+                    audio_url=str(yt_url),
+                )
+            )
+            if len(tracks) >= limit:
+                break
+        return tracks
+
+    async def search_tracks(self, query: str, limit: int = 8) -> list[TrackInfo]:
+        """Search songs by title, artist, or lyrics snippet (YouTube + iTunes fallback)."""
+        clean_query = query.strip()
+        if not clean_query:
+            return []
+
+        results = await self._search_youtube_tracks(clean_query, limit)
         if results:
             return results[:limit]
 
         # iTunes Search API fallback via aiohttp
+        country = "RU" if _CYRILLIC_RE.search(clean_query) else "US"
         try:
-            url = f"https://itunes.apple.com/search?term={quote(query)}&entity=song&limit={limit}"
+            url = (
+                f"https://itunes.apple.com/search?term={quote(clean_query)}"
+                f"&media=music&entity=song&limit={limit}&country={country}"
+            )
             async with self._session.get(
                 url, timeout=aiohttp.ClientTimeout(total=12)
             ) as resp:

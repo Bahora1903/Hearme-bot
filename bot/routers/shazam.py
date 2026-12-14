@@ -152,7 +152,7 @@ async def _recognize_media_message(
                 await loader.fail(t(lang, "track_not_found"))
 
 
-@router.message(Command("shazam"))
+@router.message(Command("shazam", "music", "song"))
 async def cmd_shazam(
     message: Message,
     command: CommandObject,
@@ -474,7 +474,7 @@ async def on_track_action(
         ) as loader:
             async with temp_task_dir(settings.temp_path) as tmp_dir:
                 media = await downloader.download_track_audio(
-                    f"{track.artist} - {track.title}", tmp_dir
+                    f"{track.artist} - {track.title}", tmp_dir, url=track.audio_url
                 )
                 if media is None:
                     await loader.fail(t(lang, "track_not_found"))

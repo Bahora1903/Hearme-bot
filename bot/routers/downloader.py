@@ -163,13 +163,21 @@ async def _process_url_download(
                         action=(
                             ChatAction.UPLOAD_PHOTO
                             if cached.media_type == "photo"
-                            else ChatAction.UPLOAD_VIDEO
+                            else (
+                                ChatAction.UPLOAD_VOICE
+                                if cached.media_type == "audio"
+                                else ChatAction.UPLOAD_VIDEO
+                            )
                         ),
                         message_thread_id=message.message_thread_id,
                     )
             if cached.media_type == "photo":
                 await message.reply_photo(
                     cached.file_id, caption=caption, reply_markup=markup, parse_mode="HTML"
+                )
+            elif cached.media_type == "audio":
+                await message.reply_audio(
+                    cached.file_id, caption=caption, parse_mode="HTML"
                 )
             else:
                 await message.reply_video(
@@ -192,6 +200,38 @@ async def _process_url_download(
     ) as loader:
         async with temp_task_dir(settings.temp_path) as tmp_dir:
             try:
+                if (
+                    parsed_url.platform == Platform.YOUTUBE
+                    and "music.youtube.com" in parsed_url.url.lower()
+                ):
+                    audio_item = await downloader.download_audio_from_url(
+                        parsed_url.url, parsed_url.platform, tmp_dir
+                    )
+                    await loader.set_stage(
+                        3, t(lang, "loading_step_uploading"), chat_action=ChatAction.UPLOAD_VOICE
+                    )
+                    caption = _build_media_caption(
+                        audio_item.title, parsed_url.platform.value, settings.bot_username
+                    )
+                    sent = await message.reply_audio(
+                        FSInputFile(audio_item.file_path),
+                        title=truncate_text(audio_item.title, 80),
+                        caption=caption,
+                        parse_mode="HTML",
+                    )
+                    if sent.audio:
+                        await repo.save_media_cache(
+                            cache_key=cache_key,
+                            platform=parsed_url.platform.value,
+                            url=parsed_url.url,
+                            quality=quality,
+                            file_id=sent.audio.file_id,
+                            media_type="audio",
+                            title=audio_item.title,
+                        )
+                    await repo.increment_usage(message.from_user.id, downloads=1)
+                    return
+
                 result = await downloader.download_media(
                     parsed_url.url,
                     parsed_url.platform,

@@ -658,8 +658,10 @@ class MediaDownloader:
                     return MediaItem(file_path=path, media_type="audio", title=title)
             raise DownloadError("No audio file produced")
 
-    async def download_track_audio(self, query: str, dest_dir: Path) -> MediaItem | None:
-        """Search YouTube via yt-dlp for a song query and download an audio file."""
+    async def download_track_audio(
+        self, query: str, dest_dir: Path, *, url: str | None = None
+    ) -> MediaItem | None:
+        """Download a track audio file by direct URL or YouTube search via yt-dlp."""
         async with self._semaphore:
             opts = self._build_ydl_opts(
                 dest_dir,
@@ -668,14 +670,34 @@ class MediaDownloader:
             )
             opts["noplaylist"] = True
             opts["playlist_items"] = "1"
-            try:
-                info = await asyncio.wait_for(
-                    asyncio.to_thread(self._run_ytdlp_sync, f"ytsearch1:{query} audio", opts),
-                    timeout=self._settings.download_timeout_sec,
-                )
-            except Exception as exc:
-                logger.warning("Track audio search/download failed for '%s': %s", query, exc)
-                return None
+            if not url:
+                opts["match_filter"] = yt_dlp.utils.match_filter_func("!is_live & duration < 1200")
+
+            targets = [url] if url else []
+            targets.append(f"ytsearch1:{query} audio")
+
+            info: dict[str, Any] = {}
+            for target in targets:
+                if not target:
+                    continue
+                try:
+                    info = await asyncio.wait_for(
+                        asyncio.to_thread(self._run_ytdlp_sync, target, opts),
+                        timeout=self._settings.download_timeout_sec,
+                    )
+                    if any(
+                        p.is_file() and p.suffix.lower() in _AUDIO_EXTS | _VIDEO_EXTS
+                        for p in dest_dir.iterdir()
+                    ):
+                        break
+                except Exception as exc:
+                    logger.warning(
+                        "Track audio search/download failed for '%s' (%s): %s",
+                        query,
+                        target,
+                        exc,
+                    )
+                    info = {}
 
             entries = info.get("entries") if isinstance(info, dict) else None
             entry = entries[0] if entries else info

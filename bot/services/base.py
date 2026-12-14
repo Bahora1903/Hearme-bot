@@ -64,6 +64,7 @@ class TrackInfo:
     preview_url: str | None = None
     lyrics: str | None = None
     shazam_url: str | None = None
+    audio_url: str | None = None
 
 
 @dataclass(slots=True)
@@ -125,7 +126,7 @@ class DownloaderProtocol(Protocol):
     ) -> MediaItem: ...
 
     async def download_track_audio(
-        self, query: str, dest_dir: Path
+        self, query: str, dest_dir: Path, *, url: str | None = None
     ) -> MediaItem | None: ...
 
 

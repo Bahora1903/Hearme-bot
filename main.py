@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import ssl
 import sys
 
@@ -55,6 +56,8 @@ def _build_bot(settings: Settings) -> Bot:
 
 
 async def run() -> None:
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+    os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
     settings = get_settings()
     _setup_logging(settings.log_level)
     logger = logging.getLogger("tinglabot")
@@ -130,6 +133,7 @@ async def run() -> None:
             logger.info("Webhook configured at %s", webhook_url)
 
     async def on_shutdown() -> None:
+        await shazam_service.close()
         await http_session.close()
         await db.close()
         await bot.session.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiogram import Router
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from bot.db.models import UserSettings
@@ -45,7 +46,10 @@ async def send_settings_menu(
 
 
 @router.message(Command("settings"))
-async def cmd_settings(message: Message, user_settings: UserSettings) -> None:
+async def cmd_settings(
+    message: Message, state: FSMContext, user_settings: UserSettings
+) -> None:
+    await state.clear()
     await send_settings_menu(message, user_settings)
 
 

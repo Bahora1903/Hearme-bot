@@ -8,6 +8,7 @@ from contextlib import suppress
 from aiogram import Bot, Router
 from aiogram.enums import ChatAction
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from bot.config import Settings
@@ -126,19 +127,21 @@ async def send_video_playlist(
 
 @router.message(Command("my"))
 async def cmd_my(
-    message: Message, repo: DatabaseRepository, lang: str = "ru"
+    message: Message, state: FSMContext, repo: DatabaseRepository, lang: str = "ru"
 ) -> None:
     if message.from_user is None:
         return
+    await state.clear()
     await send_audio_playlist(message, repo, message.from_user.id, page=1, lang=lang)
 
 
 @router.message(Command("playlist"))
 async def cmd_playlist(
-    message: Message, repo: DatabaseRepository, lang: str = "ru"
+    message: Message, state: FSMContext, repo: DatabaseRepository, lang: str = "ru"
 ) -> None:
     if message.from_user is None:
         return
+    await state.clear()
     await send_video_playlist(message, repo, message.from_user.id, page=1, lang=lang)
 
 
@@ -408,6 +411,16 @@ async def on_playlist_item(
                     await loader.set_stage(2, t(lang, "loading_step_round_encode"))
                     out_path = tmp_dir / "round.mp4"
                     await ffmpeg.convert_to_video_note(src_path, out_path)
+                    if out_path.stat().st_size > settings.max_file_size_bytes:
+                        await loader.fail(
+                            t(
+                                lang,
+                                "download_error_too_large",
+                                size_mb=out_path.stat().st_size / (1024 * 1024),
+                                limit_mb=settings.max_file_size_mb,
+                            )
+                        )
+                        return
                     await loader.set_stage(3, t(lang, "loading_step_uploading"))
                     await callback.message.answer_video_note(FSInputFile(out_path))
                 except FFmpegMissingError:

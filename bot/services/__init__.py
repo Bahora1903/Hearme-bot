@@ -9,6 +9,7 @@ from bot.services.base import (
     FFmpegProcessError,
     FileTooLargeError,
     MediaItem,
+    MovieInfo,
     PlanOption,
     PrivateMediaError,
     TrackInfo,
@@ -16,6 +17,7 @@ from bot.services.base import (
 from bot.services.charts import ChartsService
 from bot.services.downloader import MediaDownloader
 from bot.services.ffmpeg_tools import FFmpegTools
+from bot.services.movies import MovieService
 from bot.services.payments import build_gift_link, get_plus_plans
 from bot.services.shazam import ShazamService
 
@@ -31,6 +33,8 @@ __all__ = [
     "FileTooLargeError",
     "MediaDownloader",
     "MediaItem",
+    "MovieInfo",
+    "MovieService",
     "PlanOption",
     "PrivateMediaError",
     "ShazamService",

@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 _COMMANDS_BY_LANG: dict[str, list[tuple[str, str]]] = {
     "ru": [
         ("start", "Главное меню и возможности бота"),
+        ("movies", "Поиск фильмов и сериалов (КП / IMDb)"),
+        ("video", "Скачать видео по ссылке"),
         ("round", "Конвертировать видео в кружок — ответьте на видео"),
         ("top", "TOP Popular Songs"),
         ("new", "NEW Popular Songs"),
@@ -23,6 +25,8 @@ _COMMANDS_BY_LANG: dict[str, list[tuple[str, str]]] = {
     ],
     "uz": [
         ("start", "Asosiy menyu va bot imkoniyatlari"),
+        ("movies", "Film va seriallar qidiruvi (KP / IMDb)"),
+        ("video", "Havola orqali video yuklash"),
         ("round", "Videoni dumaloq (circle) formatga aylantirish — videoga reply qilib yuboring"),
         ("top", "TOP Popular Songs"),
         ("new", "NEW Popular Songs"),
@@ -34,6 +38,8 @@ _COMMANDS_BY_LANG: dict[str, list[tuple[str, str]]] = {
     ],
     "en": [
         ("start", "Main menu & bot features"),
+        ("movies", "Search movies & series (KP / IMDb)"),
+        ("video", "Download video from a link"),
         ("round", "Convert video to round note — reply to a video"),
         ("top", "TOP Popular Songs"),
         ("new", "NEW Popular Songs"),

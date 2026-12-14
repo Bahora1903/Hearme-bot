@@ -98,6 +98,7 @@ async def send_gift_menu(
 @router.message(Command("plus"))
 async def cmd_plus(
     message: Message,
+    state: FSMContext,
     repo: DatabaseRepository,
     settings: Settings,
     subscription: Subscription,
@@ -105,6 +106,7 @@ async def cmd_plus(
 ) -> None:
     if message.from_user is None:
         return
+    await state.clear()
     await send_plus_menu(
         message, repo, settings, subscription, message.from_user.id, lang
     )

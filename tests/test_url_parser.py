@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from bot.utils.url_parser import (
     Platform,
     extract_any_media_url,
+    extract_media_url_from_message,
     extract_supported_url,
     is_public_http_url,
 )
@@ -99,3 +102,37 @@ def test_extract_any_media_url_and_ssrf_guard() -> None:
     assert extract_any_media_url("http://localhost:8080/test.mp4") is None
     assert not is_public_http_url("http://192.168.1.1/file.mp4")
     assert extract_any_media_url("just a song title") is None
+
+
+def test_extract_media_url_from_text_link_entities() -> None:
+    msg_text_link = SimpleNamespace(
+        text="Watch this cool clip",
+        entities=[SimpleNamespace(type="text_link", url="https://cdn.example.com/clip.mp4")],
+        caption=None,
+        caption_entities=None,
+    )
+    parsed = extract_media_url_from_message(msg_text_link)
+    assert parsed is not None
+    assert parsed.platform == Platform.DIRECT
+    assert parsed.url == "https://cdn.example.com/clip.mp4"
+
+    msg_caption_link = SimpleNamespace(
+        text=None,
+        entities=None,
+        caption="Open video",
+        caption_entities=[
+            SimpleNamespace(type="text_link", url="https://example.org/watch/42")
+        ],
+    )
+    parsed_cap = extract_media_url_from_message(msg_caption_link)
+    assert parsed_cap is not None
+    assert parsed_cap.platform == Platform.WEB
+    assert parsed_cap.url == "https://example.org/watch/42"
+
+    msg_private_ssrf = SimpleNamespace(
+        text="Internal",
+        entities=[SimpleNamespace(type="text_link", url="http://127.0.0.1/secret.mp4")],
+        caption=None,
+        caption_entities=None,
+    )
+    assert extract_media_url_from_message(msg_private_ssrf) is None

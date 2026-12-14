@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     proxy_url: str = ""
     local_bot_api_url: str = ""
 
+    kinopoisk_api_key: str = ""
+    tmdb_api_key: str = ""
+    omdb_api_key: str = ""
+
     max_file_size_mb: int = 49
     free_daily_downloads: int = 15
     free_daily_shazam: int = 15

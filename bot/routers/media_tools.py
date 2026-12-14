@@ -32,7 +32,12 @@ from bot.services import (
 from bot.utils.loading import loading_indicator, safe_edit_or_answer
 from bot.utils.temp_files import temp_task_dir
 from bot.utils.text import format_platform_badge
-from bot.utils.url_parser import ParsedMediaUrl, Platform, extract_any_media_url
+from bot.utils.url_parser import (
+    ParsedMediaUrl,
+    Platform,
+    extract_any_media_url,
+    extract_media_url_from_message,
+)
 
 logger = logging.getLogger(__name__)
 router = Router(name="media_tools")
@@ -180,8 +185,7 @@ async def cmd_round(
             await state.clear()
             await _convert_and_send_round(message, bot, ffmpeg, settings, file_id, lang)
             return
-        rep_text = message.reply_to_message.text or message.reply_to_message.caption or ""
-        parsed_rep = extract_any_media_url(rep_text)
+        parsed_rep = extract_media_url_from_message(message.reply_to_message)
         if parsed_rep is not None:
             await state.clear()
             await _convert_url_to_round(
@@ -198,7 +202,9 @@ async def cmd_round(
         return
 
     if command.args:
-        parsed_arg = extract_any_media_url(command.args)
+        parsed_arg = extract_any_media_url(command.args) or extract_media_url_from_message(
+            message
+        )
         if parsed_arg is not None:
             await state.clear()
             await _convert_url_to_round(
@@ -245,8 +251,7 @@ async def on_round_waiting_video(
         await _convert_and_send_round(message, bot, ffmpeg, settings, file_id, lang)
         return
 
-    raw_text = message.text or message.caption or ""
-    parsed = extract_any_media_url(raw_text)
+    parsed = extract_media_url_from_message(message)
     if parsed is not None:
         await state.clear()
         await _convert_url_to_round(message, parsed, ffmpeg, downloader, settings, lang)
@@ -308,6 +313,16 @@ async def on_media_make_round(
                 await loader.set_stage(2, t(lang, "loading_step_round_encode"))
                 out_path: Path = tmp_dir / "note.mp4"
                 await ffmpeg.convert_to_video_note(video_item.file_path, out_path)
+                if out_path.stat().st_size > settings.max_file_size_bytes:
+                    await loader.fail(
+                        t(
+                            lang,
+                            "download_error_too_large",
+                            size_mb=out_path.stat().st_size / (1024 * 1024),
+                            limit_mb=settings.max_file_size_mb,
+                        )
+                    )
+                    return
                 await loader.set_stage(3, t(lang, "loading_step_uploading"))
                 await callback.message.answer_video_note(FSInputFile(out_path))
             except Exception as exc:

@@ -7,7 +7,8 @@ from contextlib import suppress
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction, ChatType
-from aiogram.filters import BaseFilter
+from aiogram.filters import BaseFilter, Command, CommandObject
+from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
     FSInputFile,
@@ -46,23 +47,39 @@ from bot.utils.url_parser import (
     ParsedMediaUrl,
     Platform,
     extract_any_media_url,
+    extract_media_url_from_message,
 )
 
 logger = logging.getLogger(__name__)
 router = Router(name="downloader")
 
 
+def _is_explicit_group_trigger(message: Message, settings: Settings | None) -> bool:
+    raw = (message.text or message.caption or "").lower()
+    if settings and settings.bot_username:
+        mention = f"@{settings.bot_username.lstrip('@').lower()}"
+        if mention in raw:
+            return True
+    reply = message.reply_to_message
+    if reply and reply.from_user and settings and settings.bot_username:
+        if (reply.from_user.username or "").lower() == settings.bot_username.lstrip("@").lower():
+            return True
+    return False
+
+
 class SupportedUrlFilter(BaseFilter):
     """Match messages containing a social media, direct video, or web media URL."""
 
-    async def __call__(self, message: Message) -> dict[str, ParsedMediaUrl] | bool:
-        raw = message.text or message.caption or ""
-        parsed = extract_any_media_url(raw)
+    async def __call__(
+        self, message: Message, settings: Settings | None = None
+    ) -> dict[str, ParsedMediaUrl] | bool:
+        parsed = extract_media_url_from_message(message)
         if parsed is None:
             return False
         if (
             message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
             and parsed.platform == Platform.WEB
+            and not _is_explicit_group_trigger(message, settings)
         ):
             return False
         return {"parsed_url": parsed}
@@ -86,24 +103,27 @@ def _build_media_caption(title: str, platform: str, bot_username: str) -> str:
     return f"📥 <b>{clean_title}</b>\n<i>{badge}</i> • @{bot_username.lstrip('@')}"
 
 
-@router.message(SupportedUrlFilter())
-async def on_supported_url(
+async def _process_url_download(
     message: Message,
     parsed_url: ParsedMediaUrl,
+    *,
     repo: DatabaseRepository,
     downloader: MediaDownloader,
     action_store: ActionStore,
     settings: Settings,
     user_settings: UserSettings,
     subscription: Subscription,
-    lang: str = "ru",
+    lang: str,
+    explicit: bool = False,
 ) -> None:
     if message.from_user is None:
         return
 
-    if message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if not explicit and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         group_cfg = await repo.get_group_settings(message.chat.id)
-        if not group_cfg.auto_download:
+        if not group_cfg.auto_download and not _is_explicit_group_trigger(
+            message, settings
+        ):
             return
 
     if not await _check_download_quota(
@@ -317,6 +337,69 @@ async def on_supported_url(
                 )
 
             await repo.increment_usage(message.from_user.id, downloads=1)
+
+
+@router.message(Command("video", "dl"))
+async def cmd_video_download(
+    message: Message,
+    command: CommandObject,
+    state: FSMContext,
+    repo: DatabaseRepository,
+    downloader: MediaDownloader,
+    action_store: ActionStore,
+    settings: Settings,
+    user_settings: UserSettings,
+    subscription: Subscription,
+    lang: str = "ru",
+) -> None:
+    await state.clear()
+    parsed_url = (
+        extract_any_media_url(command.args or "")
+        or extract_media_url_from_message(message)
+        or extract_media_url_from_message(message.reply_to_message)
+    )
+    if parsed_url is None:
+        await message.reply(t(lang, "video_link_hint"), parse_mode="HTML")
+        return
+
+    await _process_url_download(
+        message,
+        parsed_url,
+        repo=repo,
+        downloader=downloader,
+        action_store=action_store,
+        settings=settings,
+        user_settings=user_settings,
+        subscription=subscription,
+        lang=lang,
+        explicit=True,
+    )
+
+
+@router.message(SupportedUrlFilter())
+async def on_supported_url(
+    message: Message,
+    parsed_url: ParsedMediaUrl,
+    repo: DatabaseRepository,
+    downloader: MediaDownloader,
+    action_store: ActionStore,
+    settings: Settings,
+    user_settings: UserSettings,
+    subscription: Subscription,
+    lang: str = "ru",
+) -> None:
+    await _process_url_download(
+        message,
+        parsed_url,
+        repo=repo,
+        downloader=downloader,
+        action_store=action_store,
+        settings=settings,
+        user_settings=user_settings,
+        subscription=subscription,
+        lang=lang,
+        explicit=False,
+    )
 
 
 @router.callback_query(MediaActionCb.filter(F.action.in_({"aud", "shz", "sav"})))

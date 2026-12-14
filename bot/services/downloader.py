@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import yt_dlp
@@ -22,26 +24,19 @@ from bot.services.base import (
     PrivateMediaError,
 )
 from bot.services.ffmpeg_tools import FFmpegTools
-from bot.utils.url_parser import Platform
+from bot.utils.url_parser import Platform, is_public_http_url
 
 logger = logging.getLogger(__name__)
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 _VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 _AUDIO_EXTS = {".mp3", ".m4a", ".ogg", ".opus", ".wav"}
-
-_OG_VIDEO_RE = re.compile(
-    r'<meta[^>]+property=["\']og:video(?::url)?["\'][^>]+content=["\']([^"\']+)["\']',
-    re.IGNORECASE,
-)
-_OG_IMAGE_RE = re.compile(
-    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
-    re.IGNORECASE,
-)
-_OG_TITLE_RE = re.compile(
-    r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
-    re.IGNORECASE,
-)
+_HLS_CONTENT_TYPES = {
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+    "audio/mpegurl",
+}
+_MAX_HTML_BYTES = 2 * 1024 * 1024
 
 _BROWSER_HEADERS = {
     "User-Agent": (
@@ -50,6 +45,145 @@ _BROWSER_HEADERS = {
     ),
     "Accept-Language": "en-US,en;q=0.9",
 }
+
+
+class _HtmlMediaParser(HTMLParser):
+    """Extract title, video candidates, and image candidates from HTML pages."""
+
+    _VIDEO_META_KEYS = frozenset(
+        {"og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"}
+    )
+    _IMAGE_META_KEYS = frozenset(
+        {"og:image", "og:image:secure_url", "twitter:image", "twitter:image:src"}
+    )
+    _TITLE_META_KEYS = frozenset({"og:title", "twitter:title"})
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self._base_url = base_url
+        self.meta_title: str | None = None
+        self._in_title = False
+        self._title_parts: list[str] = []
+        self._in_ld_json = False
+        self._ld_parts: list[str] = []
+        self.video_urls: list[str] = []
+        self.image_urls: list[str] = []
+        self._seen_videos: set[str] = set()
+        self._seen_images: set[str] = set()
+
+    @property
+    def title(self) -> str:
+        if self.meta_title:
+            return self.meta_title
+        raw_title = " ".join("".join(self._title_parts).split())
+        return raw_title or "Media"
+
+    def _add_candidate(self, raw_url: str | None, *, is_video: bool) -> None:
+        if not raw_url:
+            return
+        cleaned = html.unescape(raw_url).strip()
+        if not cleaned or cleaned.startswith(("data:", "blob:", "javascript:")):
+            return
+        resolved = urljoin(self._base_url, cleaned)
+        if not is_public_http_url(resolved):
+            return
+        if is_video:
+            if resolved not in self._seen_videos:
+                self._seen_videos.add(resolved)
+                self.video_urls.append(resolved)
+        else:
+            if resolved not in self._seen_images:
+                self._seen_images.add(resolved)
+                self.image_urls.append(resolved)
+
+    def _walk_ld_json(self, node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                self._walk_ld_json(item)
+            return
+        if not isinstance(node, dict):
+            return
+        content_url = node.get("contentUrl")
+        if isinstance(content_url, str):
+            node_type = str(node.get("@type") or "").lower()
+            suffix = Path(urlparse(content_url).path).suffix.lower()
+            if "image" not in node_type or suffix in _VIDEO_EXTS or suffix == ".m3u8":
+                self._add_candidate(content_url, is_video=True)
+        for value in node.values():
+            if isinstance(value, (dict, list)):
+                self._walk_ld_json(value)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+
+        if tag_l == "title":
+            self._in_title = True
+            return
+
+        if tag_l == "script" and "ld+json" in attr_map.get("type", "").lower():
+            self._in_ld_json = True
+            self._ld_parts = []
+            return
+
+        if tag_l == "meta":
+            content = attr_map.get("content", "").strip()
+            if not content:
+                return
+            key = (
+                attr_map.get("property")
+                or attr_map.get("name")
+                or attr_map.get("itemprop")
+                or ""
+            ).strip().lower()
+            if key in self._TITLE_META_KEYS and not self.meta_title:
+                self.meta_title = content
+            elif key in self._VIDEO_META_KEYS:
+                self._add_candidate(content, is_video=True)
+            elif key == "contenturl":
+                suffix = Path(urlparse(content).path).suffix.lower()
+                self._add_candidate(content, is_video=(suffix not in _IMAGE_EXTS))
+            elif key in self._IMAGE_META_KEYS:
+                self._add_candidate(content, is_video=False)
+            return
+
+        if tag_l == "link":
+            if attr_map.get("itemprop", "").strip().lower() == "contenturl":
+                self._add_candidate(attr_map.get("href"), is_video=True)
+            return
+
+        if tag_l == "video":
+            self._add_candidate(
+                attr_map.get("src") or attr_map.get("data-src"), is_video=True
+            )
+            return
+
+        if tag_l == "source":
+            src_type = attr_map.get("type", "").strip().lower()
+            if not src_type or src_type.startswith("video/") or src_type in _HLS_CONTENT_TYPES:
+                self._add_candidate(
+                    attr_map.get("src") or attr_map.get("data-src"), is_video=True
+                )
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l == "title":
+            self._in_title = False
+        elif tag_l == "script" and self._in_ld_json:
+            self._in_ld_json = False
+            raw_json = "".join(self._ld_parts).strip()
+            self._ld_parts = []
+            if raw_json:
+                try:
+                    self._walk_ld_json(json.loads(raw_json))
+                except Exception:
+                    pass
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._title_parts.append(data)
+        elif self._in_ld_json:
+            self._ld_parts.append(data)
 
 
 class MediaDownloader:
@@ -163,54 +297,81 @@ class MediaDownloader:
                 items.append(MediaItem(file_path=path, media_type="audio", title=fallback_title))
         return items
 
-    async def _fallback_direct_media_download(
-        self, url: str, dest_dir: Path
-    ) -> tuple[str, list[MediaItem]]:
-        """Stream-download a direct media file URL (e.g., .mp4/.mov/.webm) within size limit."""
+    @staticmethod
+    def _infer_media_from_response(
+        ctype: str, suffix: str, *, expected_type: str | None = None
+    ) -> tuple[str | None, str]:
+        if ctype.startswith("video/"):
+            return "video", suffix if suffix in _VIDEO_EXTS else ".mp4"
+        if ctype.startswith("audio/"):
+            return "audio", suffix if suffix in _AUDIO_EXTS else ".mp3"
+        if ctype.startswith("image/"):
+            return "photo", suffix if suffix in _IMAGE_EXTS else ".jpg"
+        if ctype in ("", "application/octet-stream", "binary/octet-stream"):
+            if suffix in _VIDEO_EXTS:
+                return "video", suffix
+            if suffix in _AUDIO_EXTS:
+                return "audio", suffix
+            if suffix in _IMAGE_EXTS:
+                return "photo", suffix
+            if expected_type == "video":
+                return "video", ".mp4"
+            if expected_type == "photo":
+                return "photo", ".jpg"
+        return None, suffix
+
+    async def _stream_download_url(
+        self,
+        url: str,
+        out_stem: str,
+        dest_dir: Path,
+        *,
+        expected_type: str | None = None,
+        skip_non_media: bool = False,
+        fallback_title: str = "Video",
+    ) -> tuple[str, MediaItem | None, bool]:
+        """Stream-download a single media URL within size limits.
+
+        Returns (title, item_or_none, is_hls).
+        """
+        if not is_public_http_url(url):
+            return fallback_title, None, False
+
         limit = self._settings.max_file_size_bytes
         timeout = aiohttp.ClientTimeout(total=self._settings.download_timeout_sec)
         async with self._session.get(
             url, headers=_BROWSER_HEADERS, timeout=timeout, allow_redirects=True
         ) as resp:
+            if not is_public_http_url(str(resp.url)):
+                return fallback_title, None, False
             if resp.status in (401, 403, 404):
+                if skip_non_media:
+                    return fallback_title, None, False
                 raise PrivateMediaError(f"HTTP {resp.status}")
             if resp.status >= 400:
+                if skip_non_media:
+                    return fallback_title, None, False
                 raise DownloadError(f"HTTP {resp.status}")
 
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             url_path = Path(urlparse(str(resp.url)).path)
             suffix = url_path.suffix.lower()
 
-            media_type: str | None = None
-            if ctype.startswith("video/"):
-                media_type = "video"
-                if suffix not in _VIDEO_EXTS:
-                    suffix = ".mp4"
-            elif ctype.startswith("audio/"):
-                media_type = "audio"
-                if suffix not in _AUDIO_EXTS:
-                    suffix = ".mp3"
-            elif ctype.startswith("image/"):
-                media_type = "photo"
-                if suffix not in _IMAGE_EXTS:
-                    suffix = ".jpg"
-            elif ctype in ("", "application/octet-stream", "binary/octet-stream"):
-                if suffix in _VIDEO_EXTS:
-                    media_type = "video"
-                elif suffix in _AUDIO_EXTS:
-                    media_type = "audio"
-                elif suffix in _IMAGE_EXTS:
-                    media_type = "photo"
+            if ctype in _HLS_CONTENT_TYPES or suffix == ".m3u8":
+                return fallback_title, None, True
 
+            media_type, suffix = self._infer_media_from_response(
+                ctype, suffix, expected_type=expected_type
+            )
             if media_type is None:
-                return "", []
+                return fallback_title, None, False
 
             if resp.content_length and resp.content_length > limit:
                 raise FileTooLargeError(resp.content_length, limit)
 
             raw_name = url_path.stem.strip()
-            title = html.unescape(raw_name)[:180] if raw_name else "Video"
-            out_path = dest_dir / f"direct_01{suffix}"
+            title = html.unescape(raw_name)[:180] if raw_name else fallback_title
+            out_path = dest_dir / f"{out_stem}{suffix}"
 
             total_bytes = 0
             try:
@@ -226,14 +387,55 @@ class MediaDownloader:
 
             if total_bytes == 0:
                 out_path.unlink(missing_ok=True)
-                return "", []
+                return title, None, False
 
-            return title, [MediaItem(file_path=out_path, media_type=media_type, title=title)]
+            return title, MediaItem(file_path=out_path, media_type=media_type, title=title), False
+
+    async def _try_ytdlp_download(
+        self, url: str, dest_dir: Path, quality: str
+    ) -> tuple[str | None, list[MediaItem], Exception | None]:
+        ydl_opts = self._build_ydl_opts(
+            dest_dir, format_spec=self._select_video_format(quality)
+        )
+        title: str | None = None
+        err: Exception | None = None
+        try:
+            info = await asyncio.wait_for(
+                asyncio.to_thread(self._run_ytdlp_sync, url, ydl_opts),
+                timeout=self._settings.download_timeout_sec,
+            )
+            if info.get("title"):
+                title = str(info["title"])[:180]
+        except asyncio.TimeoutError as exc:
+            err = DownloadError("Download timed out")
+            logger.warning("yt-dlp timeout for %s: %s", url, exc)
+        except Exception as exc:
+            err = self._classify_ydl_error(exc)
+            logger.info("yt-dlp failed for %s: %s", url, exc)
+
+        items = self._collect_media_items(dest_dir, title or "Media")
+        return title, items, err
+
+    async def _fallback_direct_media_download(
+        self, url: str, dest_dir: Path, *, quality: str = "best"
+    ) -> tuple[str, list[MediaItem]]:
+        """Stream-download a direct media file URL (e.g., .mp4/.mov/.webm) within size limit."""
+        title, item, is_hls = await self._stream_download_url(
+            url, "direct_01", dest_dir, skip_non_media=False, fallback_title="Video"
+        )
+        if is_hls:
+            ydl_title, ydl_items, _ = await self._try_ytdlp_download(url, dest_dir, quality)
+            if ydl_items:
+                return ydl_title or title, ydl_items
+            return title, []
+        if item is None:
+            return "", []
+        return title, [item]
 
     async def _fallback_opengraph_download(
-        self, url: str, dest_dir: Path
+        self, url: str, dest_dir: Path, *, quality: str = "best"
     ) -> tuple[str, list[MediaItem]]:
-        """Extract og:video / og:image from HTML for photo posts (e.g., Pinterest/Threads)."""
+        """Extract video/image URLs from HTML metadata, <video>/<source> tags, or JSON-LD."""
         async with self._session.get(
             url, headers=_BROWSER_HEADERS, timeout=aiohttp.ClientTimeout(total=20)
         ) as resp:
@@ -244,37 +446,77 @@ class MediaDownloader:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if "html" not in ctype and "xml" not in ctype and ctype:
                 return "Media", []
-            page_html = await resp.text(errors="ignore")
+            final_url = str(resp.url)
+            raw_bytes = await resp.content.read(_MAX_HTML_BYTES)
+            charset = resp.charset or "utf-8"
+            page_html = raw_bytes.decode(charset, errors="ignore")
 
-        title_match = _OG_TITLE_RE.search(page_html)
-        title = html.unescape(title_match.group(1)).strip() if title_match else "Media"
-
-        video_urls = [html.unescape(m.group(1)) for m in _OG_VIDEO_RE.finditer(page_html)]
-        image_urls = [html.unescape(m.group(1)) for m in _OG_IMAGE_RE.finditer(page_html)]
+        parser = _HtmlMediaParser(final_url)
+        parser.feed(page_html)
+        parser.close()
+        title = parser.title[:180]
 
         items: list[MediaItem] = []
-        candidates: list[tuple[str, str]] = [(u, "video") for u in video_urls[:3]]
-        if not candidates:
-            candidates = [(u, "photo") for u in image_urls[:5]]
+        too_large_err: FileTooLargeError | None = None
 
-        for idx, (media_url, media_type) in enumerate(candidates, start=1):
-            parsed = urlparse(media_url)
-            suffix = Path(parsed.path).suffix.lower()
-            if media_type == "video" and suffix not in _VIDEO_EXTS:
-                suffix = ".mp4"
-            elif media_type == "photo" and suffix not in _IMAGE_EXTS:
-                suffix = ".jpg"
-            out_path = dest_dir / f"og_{idx:02d}{suffix}"
-            async with self._session.get(
-                media_url, headers=_BROWSER_HEADERS, timeout=aiohttp.ClientTimeout(total=30)
-            ) as media_resp:
-                if media_resp.status != 200:
-                    continue
-                content = await media_resp.read()
-                if not content:
-                    continue
-                out_path.write_bytes(content)
-                items.append(MediaItem(file_path=out_path, media_type=media_type, title=title))
+        for idx, video_url in enumerate(parser.video_urls[:5], start=1):
+            if Path(urlparse(video_url).path).suffix.lower() == ".m3u8":
+                _, hls_items, _ = await self._try_ytdlp_download(video_url, dest_dir, quality)
+                if hls_items:
+                    for it in hls_items:
+                        it.title = title
+                    return title, hls_items
+                continue
+
+            try:
+                _, item, is_hls = await self._stream_download_url(
+                    video_url,
+                    f"og_{idx:02d}",
+                    dest_dir,
+                    expected_type="video",
+                    skip_non_media=True,
+                    fallback_title=title,
+                )
+            except FileTooLargeError as exc:
+                too_large_err = exc
+                continue
+            except Exception as exc:
+                logger.debug("HTML video candidate failed (%s): %s", video_url, exc)
+                continue
+
+            if is_hls:
+                _, hls_items, _ = await self._try_ytdlp_download(video_url, dest_dir, quality)
+                if hls_items:
+                    for it in hls_items:
+                        it.title = title
+                    return title, hls_items
+                continue
+
+            if item is not None:
+                item.title = title
+                items.append(item)
+
+        if items:
+            return title, items
+        if too_large_err is not None:
+            raise too_large_err
+
+        for idx, image_url in enumerate(parser.image_urls[:5], start=1):
+            try:
+                _, item, _ = await self._stream_download_url(
+                    image_url,
+                    f"og_img_{idx:02d}",
+                    dest_dir,
+                    expected_type="photo",
+                    skip_non_media=True,
+                    fallback_title=title,
+                )
+            except Exception:
+                continue
+            if item is not None:
+                item.title = title
+                items.append(item)
+
         return title, items
 
     async def download_media(
@@ -295,7 +537,7 @@ class MediaDownloader:
             if platform == Platform.DIRECT:
                 try:
                     direct_title, direct_items = await self._fallback_direct_media_download(
-                        url, dest_dir
+                        url, dest_dir, quality=quality
                     )
                     if direct_items:
                         title = direct_title[:180]
@@ -307,28 +549,20 @@ class MediaDownloader:
                     logger.debug("Direct download failed for %s: %s", url, exc)
 
             if not items:
-                ydl_opts = self._build_ydl_opts(
-                    dest_dir, format_spec=self._select_video_format(quality)
+                ydl_title, ydl_items, ydl_error = await self._try_ytdlp_download(
+                    url, dest_dir, quality
                 )
-                try:
-                    info = await asyncio.wait_for(
-                        asyncio.to_thread(self._run_ytdlp_sync, url, ydl_opts),
-                        timeout=self._settings.download_timeout_sec,
-                    )
-                    title = str(info.get("title") or title)[:180]
-                except asyncio.TimeoutError as exc:
-                    ydl_error = DownloadError("Download timed out")
-                    logger.warning("yt-dlp timeout for %s: %s", url, exc)
-                except Exception as exc:
-                    ydl_error = self._classify_ydl_error(exc)
-                    logger.info("yt-dlp failed for %s (%s): %s", platform, url, exc)
-
-                items = self._collect_media_items(dest_dir, title)
+                if ydl_title:
+                    title = ydl_title
+                if ydl_items:
+                    items = ydl_items
+                    for it in items:
+                        it.title = title
 
             if not items and platform != Platform.DIRECT:
                 try:
                     direct_title, direct_items = await self._fallback_direct_media_download(
-                        url, dest_dir
+                        url, dest_dir, quality=quality
                     )
                     if direct_items:
                         title = direct_title[:180]
@@ -340,10 +574,14 @@ class MediaDownloader:
 
             if not items:
                 try:
-                    og_title, og_items = await self._fallback_opengraph_download(url, dest_dir)
+                    og_title, og_items = await self._fallback_opengraph_download(
+                        url, dest_dir, quality=quality
+                    )
                     if og_items:
                         title = og_title[:180]
                         items = og_items
+                except FileTooLargeError:
+                    raise
                 except Exception as og_exc:
                     logger.debug("OpenGraph fallback failed for %s: %s", url, og_exc)
 

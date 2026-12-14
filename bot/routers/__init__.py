@@ -8,6 +8,7 @@ from bot.routers import (
     charts,
     downloader,
     media_tools,
+    movies,
     playlists,
     settings,
     shazam,
@@ -25,6 +26,7 @@ def register_routers(dp: Dispatcher) -> None:
         charts.router,
         playlists.router,
         media_tools.router,
+        movies.router,
         downloader.router,
         shazam.router,
     )

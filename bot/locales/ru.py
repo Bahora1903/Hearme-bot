@@ -25,6 +25,15 @@ STRINGS: dict[str, str] = {
     "btn_plus": "⭐️ Plus подписка",
     "btn_gift": "🎁 Подарить Plus",
     "btn_add_group": "➕ Добавить в группу",
+    "btn_movies": "🎬 Фильмы (КП / IMDb)",
+    "btn_movies_inline": "🔍 Искать фильмы инлайн",
+    "btn_movies_exit": "◀️ Выйти из фильмов",
+    "btn_movie_trailer": "🎬 Смотреть / найти трейлер",
+    "btn_movie_kp": "🔗 Кинопоиск",
+    "btn_movie_imdb": "🔗 IMDb",
+    "btn_movie_another": "🔍 Искать другой фильм",
+    "btn_download_trailer": "⬇️ Скачать трейлер (MP4)",
+    "btn_open_youtube": "▶️ Открыть на YouTube",
     "btn_cancel": "❌ Отмена",
     "btn_close": "✖️ Закрыть",
     "btn_back": "⬅️ Назад",
@@ -156,4 +165,36 @@ STRINGS: dict[str, str] = {
     "invoice_desc": "Подписка TinglaBot Plus на {days} дней: безлимитные загрузки и Shazam.",
     "invoice_gift_desc": "Подарок подписки TinglaBot Plus на {days} дней.",
     "group_shazam_hint": "ℹ️ В группе используйте <code>/shazam название</code> или ответьте на аудио/видео с упоминанием бота.",
+    "video_link_hint": "🎬 Отправьте ссылку после команды или ответьте <code>/video</code> на сообщение со ссылкой.",
+    "movies_prompt": (
+        "🎬 <b>Поиск фильмов и сериалов (Кинопоиск / IMDb)</b>\n\n"
+        "Введите название фильма или сериала (например: <code>Интерстеллар</code> или <code>Inception</code>).\n"
+        "<i>Также можно искать в любом чате через инлайн-кнопку ниже.</i>"
+    ),
+    "movies_searching": "Ищу фильмы",
+    "movies_loading_card": "Загружаю карточку фильма",
+    "movies_results_header": "🍿 <b>Найденные фильмы по запросу:</b> {query}\n<i>Выберите карточку:</i>",
+    "movies_not_found": "😔 По запросу «{query}» фильмы не найдены. Попробуйте уточнить название.",
+    "movies_trailer_searching": "Ищу трейлер на YouTube",
+    "movies_trailer_not_found": "😔 Не удалось найти трейлер на YouTube для этого фильма.",
+    "movies_trailer_downloading": "Скачиваю трейлер с YouTube",
+    "movies_exited": "✅ Вы вышли из режима поиска фильмов.",
+    "movies_admin_hint": "\n\n🧩 <i>Для полных описаний и рейтингов РФ добавьте KINOPOISK_API_KEY / TMDB_API_KEY в /admin_movies.</i>",
+    "movies_lbl_ratings": "Оценки",
+    "movies_lbl_genres": "Жанр",
+    "movies_lbl_director": "Режиссёр",
+    "movies_lbl_cast": "В главных ролях",
+    "movies_lbl_duration": "Длительность",
+    "movies_lbl_min": "мин",
+    "movies_admin_denied": "⛔️ Команда доступна только администраторам.",
+    "movies_admin_title": (
+        "🎬 <b>Настройка API-ключей фильмов</b>\n\n"
+        "• Kinopoisk API: <b>{kp_status}</b>\n"
+        "• TMDB API: <b>{tmdb_status}</b>\n"
+        "• OMDb API: <b>{omdb_status}</b>\n\n"
+        "<i>Выберите ключ ниже, чтобы задать или очистить его:</i>"
+    ),
+    "movies_admin_enter_key": "🔑 Отправьте новое значение ключа <b>{provider}</b> следующим сообщением (или /cancel):",
+    "movies_admin_saved": "✅ Ключ <b>{provider}</b> сохранён.",
+    "movies_admin_cleared": "🗑 Ключ <b>{provider}</b> удалён.",
 }

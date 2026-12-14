@@ -76,6 +76,32 @@ class ChartTrack:
     preview_url: str | None = None
 
 
+@dataclass(slots=True)
+class MovieInfo:
+    movie_key: str
+    title: str
+    original_title: str | None = None
+    year: str | None = None
+    kind: str | None = None
+    genres: list[str] = field(default_factory=list)
+    director: str | None = None
+    actors: list[str] = field(default_factory=list)
+    rating_kp: str | None = None
+    rating_imdb: str | None = None
+    rating_tmdb: str | None = None
+    duration_min: int | None = None
+    countries: list[str] = field(default_factory=list)
+    description: str | None = None
+    poster_url: str | None = None
+    imdb_id: str | None = None
+    kp_id: str | None = None
+    tmdb_id: str | None = None
+    kinopoisk_url: str | None = None
+    imdb_url: str | None = None
+    trailer_url: str | None = None
+    source: str = "imdb"
+
+
 @dataclass(frozen=True, slots=True)
 class PlanOption:
     code: str

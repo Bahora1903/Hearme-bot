@@ -25,6 +25,15 @@ STRINGS: dict[str, str] = {
     "btn_plus": "⭐️ Plus obuna",
     "btn_gift": "🎁 Plus hadya",
     "btn_add_group": "➕ Guruhga qo'shish",
+    "btn_movies": "🎬 Filmlar (KP / IMDb)",
+    "btn_movies_inline": "🔍 Filmlarni inlayn qidirish",
+    "btn_movies_exit": "◀️ Filmlardan chiqish",
+    "btn_movie_trailer": "🎬 Treylerni ko'rish / topish",
+    "btn_movie_kp": "🔗 Kinopoisk",
+    "btn_movie_imdb": "🔗 IMDb",
+    "btn_movie_another": "🔍 Boshqa film qidirish",
+    "btn_download_trailer": "⬇️ Treylerni yuklash (MP4)",
+    "btn_open_youtube": "▶️ YouTube'da ochish",
     "btn_cancel": "❌ Bekor qilish",
     "btn_close": "✖️ Yopish",
     "btn_back": "⬅️ Orqaga",
@@ -156,4 +165,36 @@ STRINGS: dict[str, str] = {
     "invoice_desc": "{days} kunlik TinglaBot Plus obunasi: cheksiz yuklash va Shazam.",
     "invoice_gift_desc": "{days} kunlik TinglaBot Plus hadya obunasi.",
     "group_shazam_hint": "ℹ️ Guruhda <code>/shazam qo'shiq nomi</code> dan foydalaning yoki audio/videoga botni belgilab reply qiling.",
+    "video_link_hint": "🎬 Buyruqdan keyin havola yuboring yoki havola bor xabarga <code>/video</code> bilan reply qiling.",
+    "movies_prompt": (
+        "🎬 <b>Film va seriallar qidiruvi (Kinopoisk / IMDb)</b>\n\n"
+        "Film yoki serial nomini kiriting (masalan: <code>Interstellar</code> yoki <code>Inception</code>).\n"
+        "<i>Shuningdek, quyidagi inlayn tugma orqali istalgan chatda qidirishingiz mumkin.</i>"
+    ),
+    "movies_searching": "Filmlar qidirilmoqda",
+    "movies_loading_card": "Film ma'lumotlari yuklanmoqda",
+    "movies_results_header": "🍿 <b>So'rov bo'yicha topilgan filmlar:</b> {query}\n<i>Kartochkani tanlang:</i>",
+    "movies_not_found": "😔 «{query}» bo'yicha film topilmadi. Nomini aniqlashtirib ko'ring.",
+    "movies_trailer_searching": "YouTube'dan treyler qidirilmoqda",
+    "movies_trailer_not_found": "😔 Ushbu film uchun YouTube treyleri topilmadi.",
+    "movies_trailer_downloading": "YouTube'dan treyler yuklanmoqda",
+    "movies_exited": "✅ Film qidiruv rejimidan chiqdingiz.",
+    "movies_admin_hint": "\n\n🧩 <i>To'liq tavsif va reytinglar uchun /admin_movies orqali KINOPOISK_API_KEY / TMDB_API_KEY qo'shing.</i>",
+    "movies_lbl_ratings": "Reytinglar",
+    "movies_lbl_genres": "Janr",
+    "movies_lbl_director": "Rejissyor",
+    "movies_lbl_cast": "Bosh rollarda",
+    "movies_lbl_duration": "Davomiyligi",
+    "movies_lbl_min": "daq",
+    "movies_admin_denied": "⛔️ Bu buyruq faqat administratorlar uchun.",
+    "movies_admin_title": (
+        "🎬 <b>Filmlar API kalitlari sozlamalari</b>\n\n"
+        "• Kinopoisk API: <b>{kp_status}</b>\n"
+        "• TMDB API: <b>{tmdb_status}</b>\n"
+        "• OMDb API: <b>{omdb_status}</b>\n\n"
+        "<i>Kalitni o'rnatish yoki o'chirish uchun quyidan tanlang:</i>"
+    ),
+    "movies_admin_enter_key": "🔑 <b>{provider}</b> uchun yangi API kalitini keyingi xabarda yuboring (yoki /cancel):",
+    "movies_admin_saved": "✅ <b>{provider}</b> kaliti saqlandi.",
+    "movies_admin_cleared": "🗑 <b>{provider}</b> kaliti o'chirildi.",
 }

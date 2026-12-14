@@ -9,6 +9,7 @@ from pathlib import Path
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction, ChatType
 from aiogram.filters import Command, CommandObject
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from bot.config import Settings
@@ -30,7 +31,7 @@ from bot.services import (
 from bot.utils.loading import loading_indicator
 from bot.utils.temp_files import temp_task_dir
 from bot.utils.text import escape_html, format_duration, split_text_chunks
-from bot.utils.url_parser import extract_any_media_url
+from bot.utils.url_parser import extract_media_url_from_message
 
 logger = logging.getLogger(__name__)
 router = Router(name="shazam")
@@ -155,6 +156,7 @@ async def _recognize_media_message(
 async def cmd_shazam(
     message: Message,
     command: CommandObject,
+    state: FSMContext,
     bot: Bot,
     repo: DatabaseRepository,
     shazam_service: ShazamService,
@@ -166,6 +168,7 @@ async def cmd_shazam(
 ) -> None:
     if message.from_user is None:
         return
+    await state.clear()
 
     # /shazam as reply to audio/voice/video/video_note
     if message.reply_to_message is not None:
@@ -353,7 +356,7 @@ async def on_private_text_shazam(
     query = (message.text or "").strip()
     if len(query) < 2 or len(query) > 300:
         return
-    if extract_any_media_url(query) is not None:
+    if extract_media_url_from_message(message) is not None:
         return
     await _run_text_search(
         message,

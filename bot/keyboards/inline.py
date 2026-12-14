@@ -9,10 +9,12 @@ from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMa
 from bot.config import Settings
 from bot.db.models import AudioPlaylistItem, UserSettings, VideoPlaylistItem
 from bot.keyboards.callbacks import (
+    AdminMovieCb,
     ChartPageCb,
     ChartPickCb,
     GiftActionCb,
     MediaActionCb,
+    MovieActionCb,
     NavMenuCb,
     PlaylistItemCb,
     PlaylistPageCb,
@@ -22,7 +24,7 @@ from bot.keyboards.callbacks import (
     TrackActionCb,
 )
 from bot.locales import SUPPORTED_LANGUAGES, t
-from bot.services.base import ChartTrack, TrackInfo
+from bot.services.base import ChartTrack, MovieInfo, TrackInfo
 from bot.services.payments import get_plus_plans
 from bot.utils.text import truncate_text
 
@@ -120,6 +122,12 @@ def start_keyboard(lang: str, bot_username: str) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(
                     text=t(lang, "btn_add_group"),
                     url=f"https://t.me/{clean_bot}?startgroup=true",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_movies"),
+                    callback_data=NavMenuCb(target="movies").pack(),
                 ),
             ],
         ]
@@ -482,5 +490,218 @@ def round_cancel_keyboard(lang: str) -> InlineKeyboardMarkup:
                     style="danger",
                 )
             ]
+        ]
+    )
+
+
+def movie_prompt_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_movies_inline"),
+                    switch_inline_query_current_chat="",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_movies_exit"),
+                    callback_data=MovieActionCb(action="exit", token="0").pack(),
+                )
+            ],
+        ]
+    )
+
+
+def movie_results_keyboard(
+    movies: list[MovieInfo], tokens: list[str], query: str, lang: str = "ru"
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for movie, token in zip(movies, tokens):
+        year_part = f" ({movie.year})" if movie.year else ""
+        label = truncate_text(f"🎬 {movie.title}{year_part}", 54)
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label,
+                    callback_data=MovieActionCb(action="pick", token=token).pack(),
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🔍",
+                switch_inline_query_current_chat=truncate_text(query, 40),
+            )
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=t(lang, "btn_movies_exit"),
+                callback_data=MovieActionCb(action="exit", token="0").pack(),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def movie_card_keyboard(
+    lang: str, movie: MovieInfo, token: str
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=t(lang, "btn_movie_trailer"),
+                callback_data=MovieActionCb(action="trl", token=token).pack(),
+                style="primary",
+            )
+        ]
+    ]
+    link_row: list[InlineKeyboardButton] = []
+    if movie.kinopoisk_url:
+        link_row.append(
+            InlineKeyboardButton(
+                text=t(lang, "btn_movie_kp"),
+                url=movie.kinopoisk_url,
+            )
+        )
+    if movie.imdb_url:
+        link_row.append(
+            InlineKeyboardButton(
+                text=t(lang, "btn_movie_imdb"),
+                url=movie.imdb_url,
+            )
+        )
+    if link_row:
+        rows.append(link_row)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🔍",
+                switch_inline_query=truncate_text(movie.title, 40),
+            )
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=t(lang, "btn_movie_another"),
+                callback_data=MovieActionCb(action="again", token="0").pack(),
+            ),
+            InlineKeyboardButton(
+                text=t(lang, "btn_movies_exit"),
+                callback_data=MovieActionCb(action="exit", token="0").pack(),
+            ),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def movie_trailer_keyboard(
+    lang: str, trailer_url: str, token: str
+) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_download_trailer"),
+                    callback_data=MovieActionCb(action="dltrl", token=token).pack(),
+                    style="primary",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_open_youtube"),
+                    url=trailer_url,
+                ),
+                InlineKeyboardButton(
+                    text=t(lang, "btn_movie_another"),
+                    callback_data=MovieActionCb(action="again", token="0").pack(),
+                ),
+            ],
+        ]
+    )
+
+
+def _build_movie_start_payload(movie: MovieInfo, token: str | None = None) -> str | None:
+    """Build a Telegram-safe [A-Za-z0-9_-] <=64-char start payload for a movie."""
+    if movie.imdb_id:
+        return f"mov_imdb_{movie.imdb_id}"[:64]
+    if movie.kp_id:
+        return f"mov_kp_{movie.kp_id}"[:64]
+    if movie.tmdb_id:
+        return f"mov_tmdb_{movie.tmdb_id.replace(':', '_')}"[:64]
+    if token:
+        return f"mov_tok_{token}"[:64]
+    return None
+
+
+def movie_inline_share_keyboard(
+    lang: str, movie: MovieInfo, bot_username: str, *, token: str | None = None
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    link_row: list[InlineKeyboardButton] = []
+    if movie.kinopoisk_url:
+        link_row.append(InlineKeyboardButton(text=t(lang, "btn_movie_kp"), url=movie.kinopoisk_url))
+    if movie.imdb_url:
+        link_row.append(InlineKeyboardButton(text=t(lang, "btn_movie_imdb"), url=movie.imdb_url))
+    if link_row:
+        rows.append(link_row)
+    clean_bot = bot_username.lstrip("@")
+    payload = _build_movie_start_payload(movie, token)
+    if clean_bot and payload:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_movie_trailer"),
+                    url=f"https://t.me/{clean_bot}?start={payload}",
+                )
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_movies_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🔑 Kinopoisk Key",
+                    callback_data=AdminMovieCb(action="set_kp").pack(),
+                ),
+                InlineKeyboardButton(
+                    text="🗑 KP",
+                    callback_data=AdminMovieCb(action="clr_kp").pack(),
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔑 TMDB Key",
+                    callback_data=AdminMovieCb(action="set_tmdb").pack(),
+                ),
+                InlineKeyboardButton(
+                    text="🗑 TMDB",
+                    callback_data=AdminMovieCb(action="clr_tmdb").pack(),
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🔑 OMDb Key",
+                    callback_data=AdminMovieCb(action="set_omdb").pack(),
+                ),
+                InlineKeyboardButton(
+                    text="🗑 OMDb",
+                    callback_data=AdminMovieCb(action="clr_omdb").pack(),
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_close"),
+                    callback_data=AdminMovieCb(action="close").pack(),
+                )
+            ],
         ]
     )

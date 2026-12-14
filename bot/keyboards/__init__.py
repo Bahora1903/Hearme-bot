@@ -1,10 +1,12 @@
 """Keyboards package."""
 
 from bot.keyboards.callbacks import (
+    AdminMovieCb,
     ChartPageCb,
     ChartPickCb,
     GiftActionCb,
     MediaActionCb,
+    MovieActionCb,
     NavMenuCb,
     PlaylistItemCb,
     PlaylistPageCb,
@@ -14,6 +16,7 @@ from bot.keyboards.callbacks import (
     TrackActionCb,
 )
 from bot.keyboards.inline import (
+    admin_movies_keyboard,
     audio_playlist_keyboard,
     charts_keyboard,
     downloaded_media_keyboard,
@@ -21,6 +24,11 @@ from bot.keyboards.inline import (
     gift_link_keyboard,
     gift_recipient_keyboard,
     menu_back_keyboard,
+    movie_card_keyboard,
+    movie_inline_share_keyboard,
+    movie_prompt_keyboard,
+    movie_results_keyboard,
+    movie_trailer_keyboard,
     plus_plans_keyboard,
     round_cancel_keyboard,
     search_results_keyboard,
@@ -31,10 +39,12 @@ from bot.keyboards.inline import (
 )
 
 __all__ = [
+    "AdminMovieCb",
     "ChartPageCb",
     "ChartPickCb",
     "GiftActionCb",
     "MediaActionCb",
+    "MovieActionCb",
     "NavMenuCb",
     "PlaylistItemCb",
     "PlaylistPageCb",
@@ -42,6 +52,7 @@ __all__ = [
     "RoundActionCb",
     "SettingsCb",
     "TrackActionCb",
+    "admin_movies_keyboard",
     "audio_playlist_keyboard",
     "charts_keyboard",
     "downloaded_media_keyboard",
@@ -49,6 +60,11 @@ __all__ = [
     "gift_link_keyboard",
     "gift_recipient_keyboard",
     "menu_back_keyboard",
+    "movie_card_keyboard",
+    "movie_inline_share_keyboard",
+    "movie_prompt_keyboard",
+    "movie_results_keyboard",
+    "movie_trailer_keyboard",
     "plus_plans_keyboard",
     "round_cancel_keyboard",
     "search_results_keyboard",

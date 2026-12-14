@@ -8,6 +8,7 @@ from typing import Literal
 from aiogram import Router
 from aiogram.enums import ChatAction
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from bot.config import Settings
@@ -66,15 +67,17 @@ async def send_chart_page(
 
 @router.message(Command("top"))
 async def cmd_top(
-    message: Message, charts_service: ChartsService, lang: str = "ru"
+    message: Message, state: FSMContext, charts_service: ChartsService, lang: str = "ru"
 ) -> None:
+    await state.clear()
     await send_chart_page(message, charts_service, kind="top", page=1, lang=lang)
 
 
 @router.message(Command("new"))
 async def cmd_new(
-    message: Message, charts_service: ChartsService, lang: str = "ru"
+    message: Message, state: FSMContext, charts_service: ChartsService, lang: str = "ru"
 ) -> None:
+    await state.clear()
     await send_chart_page(message, charts_service, kind="new", page=1, lang=lang)
 
 

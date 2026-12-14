@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 
@@ -154,3 +156,44 @@ def extract_any_media_url(text: str) -> ParsedMediaUrl | None:
         if platform is not None:
             return ParsedMediaUrl(platform=platform, url=candidate)
     return None
+
+
+def extract_media_url_from_text_and_entities(
+    text: str | None, entities: Sequence[Any] | None = None
+) -> ParsedMediaUrl | None:
+    """Extract a public media URL from plain text or Telegram text_link entities."""
+    if text:
+        found = extract_any_media_url(text)
+        if found is not None:
+            return found
+
+    if not entities:
+        return None
+
+    for entity in entities:
+        etype = getattr(entity, "type", None)
+        if etype == "text_link":
+            raw_url = getattr(entity, "url", None)
+            if not raw_url:
+                continue
+            candidate = _clean_url(str(raw_url).strip())
+            platform = detect_any_platform(candidate)
+            if platform is not None:
+                return ParsedMediaUrl(platform=platform, url=candidate)
+    return None
+
+
+def extract_media_url_from_message(message: Any) -> ParsedMediaUrl | None:
+    """Extract a media URL from a Telegram message's text, caption, or hyperlink entities."""
+    if message is None:
+        return None
+    found = extract_media_url_from_text_and_entities(
+        getattr(message, "text", None),
+        getattr(message, "entities", None),
+    )
+    if found is not None:
+        return found
+    return extract_media_url_from_text_and_entities(
+        getattr(message, "caption", None),
+        getattr(message, "caption_entities", None),
+    )

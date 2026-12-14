@@ -576,6 +576,31 @@ class DatabaseRepository:
         await self._db.conn.commit()
         return await self.get_group_settings(chat_id)
 
+    async def get_app_config(self, key: str) -> str | None:
+        async with self._db.conn.execute(
+            "SELECT value FROM app_config WHERE key = ?", (key,)
+        ) as cur:
+            row = await cur.fetchone()
+        return str(row["value"]) if row else None
+
+    async def set_app_config(self, key: str, value: str | None) -> None:
+        if not value:
+            await self._db.conn.execute("DELETE FROM app_config WHERE key = ?", (key,))
+            await self._db.conn.commit()
+            return
+        now = _utc_iso()
+        await self._db.conn.execute(
+            """
+            INSERT INTO app_config (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (key, value, now),
+        )
+        await self._db.conn.commit()
+
     @staticmethod
     def _row_to_audio_item(row: object) -> AudioPlaylistItem:
         return AudioPlaylistItem(

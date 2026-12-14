@@ -39,12 +39,14 @@ def test_truncate_and_platform_badge() -> None:
 
 def test_start_keyboard_layout_and_styles() -> None:
     kb = start_keyboard("ru", "TinglaBot")
-    assert len(kb.inline_keyboard) == 4
+    assert len(kb.inline_keyboard) == 5
     plus_btn = kb.inline_keyboard[2][0]
     assert plus_btn.style == "primary"
     assert plus_btn.callback_data == NavMenuCb(target="plus").pack()
     add_group_btn = kb.inline_keyboard[3][1]
     assert add_group_btn.url == "https://t.me/TinglaBot?startgroup=true"
+    movies_btn = kb.inline_keyboard[4][0]
+    assert movies_btn.callback_data == NavMenuCb(target="movies").pack()
 
 
 def test_settings_keyboard_direct_quality_and_home_button() -> None:

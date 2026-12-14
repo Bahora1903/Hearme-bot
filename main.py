@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
 import sys
 
 import aiohttp
+import certifi
 from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -26,6 +28,7 @@ from bot.services import (
     ChartsService,
     FFmpegTools,
     MediaDownloader,
+    MovieService,
     ShazamService,
 )
 
@@ -64,7 +67,8 @@ async def run() -> None:
     await db.connect()
     repo = DatabaseRepository(db)
 
-    http_session = aiohttp.ClientSession()
+    ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+    http_session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=ssl_ctx))
     ffmpeg = FFmpegTools(
         ffmpeg_path=settings.ffmpeg_path,
         ffprobe_path=settings.ffprobe_path,
@@ -82,6 +86,7 @@ async def run() -> None:
     charts_service = ChartsService(
         repo=repo, session=http_session, cache_ttl_sec=settings.charts_cache_ttl_sec
     )
+    movie_service = MovieService(settings=settings, session=http_session, repo=repo)
     action_store = ActionStore()
 
     bot = _build_bot(settings)
@@ -95,12 +100,14 @@ async def run() -> None:
     dp["downloader"] = downloader
     dp["shazam_service"] = shazam_service
     dp["charts_service"] = charts_service
+    dp["movie_service"] = movie_service
     dp["action_store"] = action_store
 
     user_ctx_mw = UserContextMiddleware(repo)
     throttling_mw = ThrottlingMiddleware()
     dp.message.middleware(user_ctx_mw)
     dp.callback_query.middleware(user_ctx_mw)
+    dp.inline_query.middleware(user_ctx_mw)
     dp.message.middleware(throttling_mw)
     dp.callback_query.middleware(throttling_mw)
 

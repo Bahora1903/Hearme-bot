@@ -25,6 +25,15 @@ STRINGS: dict[str, str] = {
     "btn_plus": "⭐️ Plus Plan",
     "btn_gift": "🎁 Gift Plus",
     "btn_add_group": "➕ Add to Group",
+    "btn_movies": "🎬 Movies (KP / IMDb)",
+    "btn_movies_inline": "🔍 Search Movies Inline",
+    "btn_movies_exit": "◀️ Exit Movies",
+    "btn_movie_trailer": "🎬 Watch / Find Trailer",
+    "btn_movie_kp": "🔗 Kinopoisk",
+    "btn_movie_imdb": "🔗 IMDb",
+    "btn_movie_another": "🔍 Search Another Movie",
+    "btn_download_trailer": "⬇️ Download Trailer (MP4)",
+    "btn_open_youtube": "▶️ Open on YouTube",
     "btn_cancel": "❌ Cancel",
     "btn_close": "✖️ Close",
     "btn_back": "⬅️ Back",
@@ -156,4 +165,36 @@ STRINGS: dict[str, str] = {
     "invoice_desc": "TinglaBot Plus subscription for {days} days: unlimited downloads & Shazam.",
     "invoice_gift_desc": "Gift TinglaBot Plus subscription for {days} days.",
     "group_shazam_hint": "ℹ️ In groups, use <code>/shazam song name</code> or reply to audio/video mentioning the bot.",
+    "video_link_hint": "🎬 Send a link after the command or reply <code>/video</code> to a message containing a link.",
+    "movies_prompt": (
+        "🎬 <b>Movie &amp; Series Search (Kinopoisk / IMDb)</b>\n\n"
+        "Enter a movie or series title (e.g. <code>Interstellar</code> or <code>Inception</code>).\n"
+        "<i>You can also search from any chat via the inline button below.</i>"
+    ),
+    "movies_searching": "Searching movies",
+    "movies_loading_card": "Loading movie details",
+    "movies_results_header": "🍿 <b>Search results for:</b> {query}\n<i>Select a card:</i>",
+    "movies_not_found": "😔 No movies found for «{query}». Try refining the title.",
+    "movies_trailer_searching": "Finding YouTube trailer",
+    "movies_trailer_not_found": "😔 Could not find a YouTube trailer for this movie.",
+    "movies_trailer_downloading": "Downloading YouTube trailer",
+    "movies_exited": "✅ Exited movie search mode.",
+    "movies_admin_hint": "\n\n🧩 <i>For Russian descriptions &amp; KP ratings, add KINOPOISK_API_KEY / TMDB_API_KEY in /admin_movies.</i>",
+    "movies_lbl_ratings": "Ratings",
+    "movies_lbl_genres": "Genre",
+    "movies_lbl_director": "Director",
+    "movies_lbl_cast": "Cast",
+    "movies_lbl_duration": "Runtime",
+    "movies_lbl_min": "min",
+    "movies_admin_denied": "⛔️ This command is restricted to administrators.",
+    "movies_admin_title": (
+        "🎬 <b>Movie API Keys Configuration</b>\n\n"
+        "• Kinopoisk API: <b>{kp_status}</b>\n"
+        "• TMDB API: <b>{tmdb_status}</b>\n"
+        "• OMDb API: <b>{omdb_status}</b>\n\n"
+        "<i>Select a key below to set or clear it:</i>"
+    ),
+    "movies_admin_enter_key": "🔑 Send the new API key for <b>{provider}</b> in your next message (or /cancel):",
+    "movies_admin_saved": "✅ <b>{provider}</b> key saved.",
+    "movies_admin_cleared": "🗑 <b>{provider}</b> key cleared.",
 }

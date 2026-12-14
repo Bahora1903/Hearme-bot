@@ -21,7 +21,7 @@ def test_ffmpeg_tools_detects_local_binary() -> None:
 def test_routers_register_cleanly() -> None:
     dp = Dispatcher()
     register_routers(dp)
-    assert len(dp.sub_routers) == 8
+    assert len(dp.sub_routers) == 9
 
 
 def test_action_store_lru() -> None:

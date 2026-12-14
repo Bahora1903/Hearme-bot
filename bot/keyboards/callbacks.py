@@ -6,7 +6,7 @@ from aiogram.filters.callback_data import CallbackData
 
 
 class NavMenuCb(CallbackData, prefix="nav"):
-    target: str  # home | top | new | my | playlist | settings | plus | gift | noop
+    target: str  # home | movies | top | new | my | playlist | settings | plus | gift | noop
 
 
 class MediaActionCb(CallbackData, prefix="med"):
@@ -57,3 +57,12 @@ class GiftActionCb(CallbackData, prefix="gft"):
 
 class RoundActionCb(CallbackData, prefix="rnd"):
     action: str  # cancel
+
+
+class MovieActionCb(CallbackData, prefix="mov"):
+    action: str  # pick | trl | dltrl | again | exit
+    token: str
+
+
+class AdminMovieCb(CallbackData, prefix="amv"):
+    action: str  # set_kp | set_tmdb | set_omdb | clr_kp | clr_tmdb | clr_omdb | close

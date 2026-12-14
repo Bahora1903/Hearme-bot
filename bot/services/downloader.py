@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import re
+import shutil
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -200,12 +201,28 @@ class MediaDownloader:
         self._ffmpeg = ffmpeg
         self._semaphore = asyncio.Semaphore(max(1, settings.max_concurrent_downloads))
 
+    @staticmethod
+    def _resolve_js_runtimes() -> dict[str, dict[str, str]]:
+        runtimes: dict[str, dict[str, str]] = {}
+        for name in ("deno", "node", "bun", "quickjs"):
+            exe = shutil.which(name)
+            if exe:
+                runtimes[name] = {"path": exe}
+        return runtimes
+
+    @staticmethod
+    def _is_playlist_url(url: str) -> bool:
+        path = urlparse(url).path.lower()
+        return "/playlist" in path or "/sets/" in path or "/album/" in path
+
     def _build_ydl_opts(
         self,
         dest_dir: Path,
         *,
         format_spec: str,
         extract_audio: bool = False,
+        noplaylist: bool = True,
+        extractor_args: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         opts: dict[str, Any] = {
             "outtmpl": str(dest_dir / "%(autonumber)02d_%(id)s.%(ext)s"),
@@ -213,13 +230,18 @@ class MediaDownloader:
             "quiet": True,
             "no_warnings": True,
             "noprogress": True,
-            "noplaylist": False,
-            "playlist_items": "1-10",
+            "noplaylist": noplaylist,
+            "playlist_items": "1" if noplaylist else "1-10",
             "socket_timeout": 25,
             "retries": 2,
             "max_filesize": self._settings.max_file_size_bytes * 2,
-            "http_headers": _BROWSER_HEADERS,
         }
+        js_runtimes = self._resolve_js_runtimes()
+        if js_runtimes:
+            opts["js_runtimes"] = js_runtimes
+            opts["remote_components"] = ["ejs:github"]
+        if extractor_args:
+            opts["extractor_args"] = extractor_args
         if self._ffmpeg.is_available():
             ffmpeg_bin = self._ffmpeg.resolve_ffmpeg()
             if ffmpeg_bin:
@@ -268,18 +290,41 @@ class MediaDownloader:
     @staticmethod
     def _classify_ydl_error(exc: Exception) -> Exception:
         msg = str(exc).lower()
+        if (
+            "requested format is not available" in msg
+            or "format is not available" in msg
+            or "no video formats found" in msg
+        ):
+            return DownloadError(str(exc))
+
         private_markers = (
-            "private",
+            "private video",
+            "this video is private",
+            "is private",
+            "private account",
             "login required",
-            "sign in",
-            "cookies",
-            "not available",
-            "unavailable",
-            "deleted",
-            "404",
-            "403",
+            "log in to",
+            "authentication required",
+            "please sign in",
+            "sign in to view",
+            "sign in to confirm your age",
+            "confirm your age",
+            "age-restricted",
+            "members-only",
+            "subscribers only",
+            "video is unavailable",
+            "this video is unavailable",
+            "video unavailable",
+            "post is unavailable",
+            "has been removed",
+            "has been deleted",
+            "account has been terminated",
+            "http error 401",
+            "http error 404",
         )
         if any(marker in msg for marker in private_markers):
+            return PrivateMediaError(str(exc))
+        if "sign in" in msg and ("bot" in msg or "cookies" in msg):
             return PrivateMediaError(str(exc))
         return DownloadError(str(exc))
 
@@ -287,6 +332,9 @@ class MediaDownloader:
         items: list[MediaItem] = []
         for path in sorted(dest_dir.iterdir()):
             if not path.is_file():
+                continue
+            # Ignore unmerged split-stream fragments left when one stream was skipped (e.g. max_filesize).
+            if re.search(r"\.f\d+(?:-\d+)?$", path.stem):
                 continue
             ext = path.suffix.lower()
             if ext in _VIDEO_EXTS:
@@ -344,7 +392,7 @@ class MediaDownloader:
         ) as resp:
             if not is_public_http_url(str(resp.url)):
                 return fallback_title, None, False
-            if resp.status in (401, 403, 404):
+            if resp.status in (401, 404):
                 if skip_non_media:
                     return fallback_title, None, False
                 raise PrivateMediaError(f"HTTP {resp.status}")
@@ -392,10 +440,18 @@ class MediaDownloader:
             return title, MediaItem(file_path=out_path, media_type=media_type, title=title), False
 
     async def _try_ytdlp_download(
-        self, url: str, dest_dir: Path, quality: str
+        self,
+        url: str,
+        dest_dir: Path,
+        quality: str,
+        *,
+        extractor_args: dict[str, Any] | None = None,
     ) -> tuple[str | None, list[MediaItem], Exception | None]:
         ydl_opts = self._build_ydl_opts(
-            dest_dir, format_spec=self._select_video_format(quality)
+            dest_dir,
+            format_spec=self._select_video_format(quality),
+            noplaylist=not self._is_playlist_url(url),
+            extractor_args=extractor_args,
         )
         title: str | None = None
         err: Exception | None = None
@@ -415,6 +471,12 @@ class MediaDownloader:
 
         items = self._collect_media_items(dest_dir, title or "Media")
         return title, items, err
+
+    @staticmethod
+    def _clear_dir_files(dest_dir: Path) -> None:
+        for path in list(dest_dir.iterdir()):
+            if path.is_file():
+                path.unlink(missing_ok=True)
 
     async def _fallback_direct_media_download(
         self, url: str, dest_dir: Path, *, quality: str = "best"
@@ -439,7 +501,7 @@ class MediaDownloader:
         async with self._session.get(
             url, headers=_BROWSER_HEADERS, timeout=aiohttp.ClientTimeout(total=20)
         ) as resp:
-            if resp.status in (401, 403, 404):
+            if resp.status in (401, 404):
                 raise PrivateMediaError(f"HTTP {resp.status}")
             if resp.status >= 400:
                 raise DownloadError(f"HTTP {resp.status}")
@@ -548,16 +610,44 @@ class MediaDownloader:
                     ydl_error = exc
                     logger.debug("Direct download failed for %s: %s", url, exc)
 
+            limit = self._settings.max_file_size_bytes
+            max_oversized_bytes = 0
+
             if not items:
-                ydl_title, ydl_items, ydl_error = await self._try_ytdlp_download(
-                    url, dest_dir, quality
-                )
-                if ydl_title:
-                    title = ydl_title
-                if ydl_items:
-                    items = ydl_items
-                    for it in items:
-                        it.title = title
+                quality_order = [quality]
+                if quality in ("best", "1080", "720"):
+                    for fallback_q in ("720", "480"):
+                        if fallback_q not in quality_order:
+                            quality_order.append(fallback_q)
+
+                client_attempts: list[dict[str, Any] | None] = [None]
+                if platform == Platform.YOUTUBE:
+                    client_attempts.append({"youtube": {"player_client": ["android_vr"]}})
+
+                for ext_args in client_attempts:
+                    for q_try in quality_order:
+                        self._clear_dir_files(dest_dir)
+                        ydl_title, ydl_items, ydl_error = await self._try_ytdlp_download(
+                            url, dest_dir, q_try, extractor_args=ext_args
+                        )
+                        if ydl_title:
+                            title = ydl_title
+                        if ydl_items:
+                            for it in ydl_items:
+                                it.title = title
+                            sizes = [it.file_path.stat().st_size for it in ydl_items]
+                            if any(sz <= limit for sz in sizes):
+                                items = ydl_items
+                                break
+                            max_oversized_bytes = max(max_oversized_bytes, max(sizes))
+                            continue
+                        if ydl_error is not None:
+                            err_l = str(ydl_error).lower()
+                            if "format" in err_l or "file" in err_l:
+                                continue
+                            break
+                    if items:
+                        break
 
             if not items and platform != Platform.DIRECT:
                 try:
@@ -586,11 +676,12 @@ class MediaDownloader:
                     logger.debug("OpenGraph fallback failed for %s: %s", url, og_exc)
 
             if not items:
+                if max_oversized_bytes > 0:
+                    raise FileTooLargeError(max_oversized_bytes, limit)
                 if ydl_error is not None:
                     raise ydl_error
                 raise DownloadError("No downloadable media found")
 
-            limit = self._settings.max_file_size_bytes
             valid_items: list[MediaItem] = []
             max_seen_size = 0
             for item in items:
@@ -635,7 +726,7 @@ class MediaDownloader:
         async with self._semaphore:
             opts = self._build_ydl_opts(
                 dest_dir,
-                format_spec="bestaudio/best",
+                format_spec="bestaudio/best[acodec!=none]/best",
                 extract_audio=True,
             )
             try:
@@ -658,6 +749,35 @@ class MediaDownloader:
                     return MediaItem(file_path=path, media_type="audio", title=title)
             raise DownloadError("No audio file produced")
 
+    @staticmethod
+    def _search_track_candidates_sync(query: str, limit: int = 5) -> list[str]:
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": True,
+            "noplaylist": True,
+            "socket_timeout": 12,
+        }
+        urls: list[str] = []
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False) or {}
+        for entry in info.get("entries") or []:
+            if not isinstance(entry, dict):
+                continue
+            dur = entry.get("duration")
+            if isinstance(dur, (int, float)) and dur > 900:
+                continue
+            if entry.get("is_live"):
+                continue
+            vid_id = str(entry.get("id") or "")
+            cand = entry.get("webpage_url") or entry.get("url")
+            if not cand and vid_id:
+                cand = f"https://www.youtube.com/watch?v={vid_id}"
+            if cand and str(cand) not in urls:
+                urls.append(str(cand))
+        return urls
+
     async def download_track_audio(
         self, query: str, dest_dir: Path, *, url: str | None = None
     ) -> MediaItem | None:
@@ -665,31 +785,51 @@ class MediaDownloader:
         async with self._semaphore:
             opts = self._build_ydl_opts(
                 dest_dir,
-                format_spec="bestaudio[ext=m4a]/bestaudio/best",
+                format_spec="bestaudio/best[acodec!=none]/best",
                 extract_audio=True,
             )
             opts["noplaylist"] = True
             opts["playlist_items"] = "1"
-            if not url:
-                opts["match_filter"] = yt_dlp.utils.match_filter_func("!is_live & duration < 1200")
 
-            targets = [url] if url else []
-            targets.append(f"ytsearch1:{query} audio")
+            targets: list[str] = [url] if url else []
+            searched = False
+            if not targets:
+                searched = True
+                try:
+                    targets.extend(
+                        await asyncio.wait_for(
+                            asyncio.to_thread(self._search_track_candidates_sync, query, 5),
+                            timeout=20,
+                        )
+                    )
+                except Exception as exc:
+                    logger.debug("Track candidate search failed for '%s': %s", query, exc)
+
+            if not targets:
+                targets.append(f"ytsearch1:{query}")
 
             info: dict[str, Any] = {}
-            for target in targets:
-                if not target:
-                    continue
+            idx = 0
+            while idx < len(targets) and idx < 5:
+                target = targets[idx]
+                idx += 1
                 try:
                     info = await asyncio.wait_for(
                         asyncio.to_thread(self._run_ytdlp_sync, target, opts),
                         timeout=self._settings.download_timeout_sec,
                     )
-                    if any(
-                        p.is_file() and p.suffix.lower() in _AUDIO_EXTS | _VIDEO_EXTS
-                        for p in dest_dir.iterdir()
-                    ):
+                    produced = [
+                        p
+                        for p in sorted(dest_dir.iterdir())
+                        if p.is_file()
+                        and p.suffix.lower() in _AUDIO_EXTS | _VIDEO_EXTS
+                        and p.stat().st_size <= self._settings.max_file_size_bytes
+                    ]
+                    if produced:
                         break
+                    for p in list(dest_dir.iterdir()):
+                        if p.is_file():
+                            p.unlink(missing_ok=True)
                 except Exception as exc:
                     logger.warning(
                         "Track audio search/download failed for '%s' (%s): %s",
@@ -697,7 +837,22 @@ class MediaDownloader:
                         target,
                         exc,
                     )
+                    for p in list(dest_dir.iterdir()):
+                        if p.is_file() and p.suffix.lower() in {".part", ".ytdl"}:
+                            p.unlink(missing_ok=True)
                     info = {}
+                    if not searched:
+                        searched = True
+                        try:
+                            more = await asyncio.wait_for(
+                                asyncio.to_thread(self._search_track_candidates_sync, query, 5),
+                                timeout=20,
+                            )
+                            for cand in more:
+                                if cand not in targets:
+                                    targets.append(cand)
+                        except Exception:
+                            pass
 
             entries = info.get("entries") if isinstance(info, dict) else None
             entry = entries[0] if entries else info

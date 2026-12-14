@@ -111,3 +111,41 @@ async def test_download_track_audio_prefers_direct_url(tmp_path: Path) -> None:
     assert item is not None
     assert item.media_type == "audio"
     assert seen_targets == ["https://www.youtube.com/watch?v=ZZMj3GjGTVU"]
+
+
+async def test_download_track_audio_falls_back_across_candidates_on_403(
+    tmp_path: Path,
+) -> None:
+    attempted: list[str] = []
+
+    def _fake_ydl_sync(target: str, opts: dict) -> dict:
+        attempted.append(target)
+        assert "ext=m4a" not in opts["format"]
+        if "bad_403" in target:
+            raise RuntimeError("HTTP Error 403: Forbidden")
+        (tmp_path / "01_ok.mp3").write_bytes(b"OK_MP3")
+        return {"title": "APT.", "duration": 173}
+
+    session = SimpleNamespace(get=lambda *a, **kw: _FakeJsonResp({}))
+    downloader = MediaDownloader(Settings(), session, FFmpegTools())  # type: ignore[arg-type]
+
+    with (
+        patch.object(
+            MediaDownloader,
+            "_search_track_candidates_sync",
+            return_value=[
+                "https://www.youtube.com/watch?v=bad_403",
+                "https://www.youtube.com/watch?v=ekr2nIex040",
+            ],
+        ),
+        patch.object(MediaDownloader, "_run_ytdlp_sync", side_effect=_fake_ydl_sync),
+    ):
+        item = await downloader.download_track_audio("ROSÉ & Bruno Mars - APT.", tmp_path)
+
+    assert item is not None
+    assert item.file_path.name == "01_ok.mp3"
+    assert attempted == [
+        "https://www.youtube.com/watch?v=bad_403",
+        "https://www.youtube.com/watch?v=ekr2nIex040",
+    ]
+

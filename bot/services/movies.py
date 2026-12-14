@@ -181,11 +181,13 @@ class MovieService:
         return self._ensure_links(movie)
 
     async def find_trailer(
-        self, movie: MovieInfo, *, lang: str = "ru"
+        self, movie: MovieInfo, *, lang: str = "ru", force_search: bool = False
     ) -> tuple[str | None, str | None]:
         """Return (youtube_url, trailer_title) for a movie."""
-        if movie.trailer_url and (
-            "youtube.com/" in movie.trailer_url or "youtu.be/" in movie.trailer_url
+        if (
+            not force_search
+            and movie.trailer_url
+            and ("youtube.com/" in movie.trailer_url or "youtu.be/" in movie.trailer_url)
         ):
             return movie.trailer_url, movie.title
 

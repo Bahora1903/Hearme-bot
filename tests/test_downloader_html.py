@@ -11,7 +11,7 @@ from aiogram.enums import ChatType
 
 from bot.config import Settings
 from bot.routers.downloader import SupportedUrlFilter
-from bot.services.base import FileTooLargeError
+from bot.services.base import DownloadError, FileTooLargeError, MediaItem, PrivateMediaError
 from bot.services.downloader import MediaDownloader, _HtmlMediaParser
 from bot.services.ffmpeg_tools import FFmpegTools
 from bot.utils.url_parser import Platform
@@ -225,3 +225,95 @@ async def test_supported_url_filter_private_group_and_text_link() -> None:
     matched_tl = await flt(private_text_link, cfg)
     assert isinstance(matched_tl, dict)
     assert matched_tl["parsed_url"].platform == Platform.DIRECT
+
+
+def test_classify_ydl_error_distinguishes_format_and_403_from_private() -> None:
+    fmt_err = MediaDownloader._classify_ydl_error(
+        Exception("ERROR: [youtube] abc: Requested format is not available. Use --list-formats")
+    )
+    assert type(fmt_err) is DownloadError
+
+    err_403 = MediaDownloader._classify_ydl_error(
+        Exception("ERROR: unable to download video data: HTTP Error 403: Forbidden")
+    )
+    assert type(err_403) is DownloadError
+
+    priv_err = MediaDownloader._classify_ydl_error(
+        Exception("ERROR: [youtube] abc: Private video. Sign in if you've been granted access")
+    )
+    assert type(priv_err) is PrivateMediaError
+
+    unavail_err = MediaDownloader._classify_ydl_error(
+        Exception("ERROR: [youtube] abc: Video unavailable")
+    )
+    assert type(unavail_err) is PrivateMediaError
+
+    err_404 = MediaDownloader._classify_ydl_error(Exception("ERROR: HTTP Error 404: Not Found"))
+    assert type(err_404) is PrivateMediaError
+
+    bot_err = MediaDownloader._classify_ydl_error(
+        Exception("ERROR: [youtube] abc: Sign in to confirm you're not a bot")
+    )
+    assert type(bot_err) is PrivateMediaError
+
+
+def test_build_ydl_opts_playlist_detection_and_no_forced_ua(tmp_path: Path, monkeypatch) -> None:
+    assert MediaDownloader._is_playlist_url("https://www.youtube.com/watch?v=abc&list=PL123") is False
+    assert MediaDownloader._is_playlist_url("https://www.youtube.com/playlist?list=PL123") is True
+
+    monkeypatch.setattr("bot.services.downloader.shutil.which", lambda name: "/usr/bin/node" if name == "node" else None)
+    downloader = MediaDownloader(Settings(), SimpleNamespace(), FFmpegTools())  # type: ignore[arg-type]
+    opts = downloader._build_ydl_opts(tmp_path, format_spec="best")
+    assert "http_headers" not in opts
+    assert opts["noplaylist"] is True
+    assert opts["js_runtimes"] == {"node": {"path": "/usr/bin/node"}}
+    assert opts["remote_components"] == ["ejs:github"]
+
+
+async def test_youtube_download_retries_android_client_and_lower_quality(tmp_path: Path) -> None:
+    downloader = MediaDownloader(
+        Settings(max_file_size_mb=1),
+        SimpleNamespace(get=lambda *a, **kw: None),  # type: ignore[arg-type]
+        FFmpegTools(),
+    )
+    calls: list[tuple[str, dict | None]] = []
+
+    async def _fake_try(
+        url: str, dest_dir: Path, quality: str, *, extractor_args=None
+    ) -> tuple[str | None, list[MediaItem], Exception | None]:
+        calls.append((quality, extractor_args))
+        if extractor_args is None:
+            return None, [], PrivateMediaError("Sign in to confirm you're not a bot")
+        if quality == "best":
+            big = dest_dir / "big.mp4"
+            big.write_bytes(b"x" * (2 * 1024 * 1024))
+            return "Big Trailer", [MediaItem(file_path=big, media_type="video")], None
+        small = dest_dir / "small.mp4"
+        small.write_bytes(b"ok")
+        return "Trailer 720p", [MediaItem(file_path=small, media_type="video")], None
+
+    downloader._try_ytdlp_download = _fake_try  # type: ignore[method-assign]
+    res = await downloader.download_media(
+        "https://www.youtube.com/watch?v=YoHD9XEInc0",
+        Platform.YOUTUBE,
+        tmp_path,
+        quality="best",
+    )
+    assert res.title == "Trailer 720p"
+    assert len(res.items) == 1
+    assert res.items[0].file_path.name == "small.mp4"
+    assert calls == [
+        ("best", None),
+        ("best", {"youtube": {"player_client": ["android_vr"]}}),
+        ("720", {"youtube": {"player_client": ["android_vr"]}}),
+    ]
+
+
+def test_collect_media_items_ignores_unmerged_split_fragments(tmp_path: Path) -> None:
+    (tmp_path / "01_abc.f140.m4a").write_bytes(b"audio-frag")
+    (tmp_path / "01_abc.f140-7.m4a").write_bytes(b"audio-frag2")
+    (tmp_path / "01_abc.mp4").write_bytes(b"merged-video")
+
+    downloader = MediaDownloader(Settings(), SimpleNamespace(), FFmpegTools())  # type: ignore[arg-type]
+    items = downloader._collect_media_items(tmp_path, "Trailer")
+    assert [i.file_path.name for i in items] == ["01_abc.mp4"]

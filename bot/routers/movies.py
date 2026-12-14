@@ -351,12 +351,28 @@ async def on_movie_action(
         ) as loader:
             async with temp_task_dir(settings.temp_path) as tmp_dir:
                 try:
-                    result = await downloader.download_media(
-                        yt_url,
-                        Platform.YOUTUBE,
-                        tmp_dir,
-                        quality=user_settings.video_quality,
-                    )
+                    try:
+                        result = await downloader.download_media(
+                            yt_url,
+                            Platform.YOUTUBE,
+                            tmp_dir,
+                            quality=user_settings.video_quality,
+                        )
+                    except (PrivateMediaError, DownloadError) as first_exc:
+                        if isinstance(first_exc, FileTooLargeError):
+                            raise
+                        fallback_url, _ = await movie_service.find_trailer(
+                            movie, lang=lang, force_search=True
+                        )
+                        if not fallback_url or fallback_url == yt_url:
+                            raise
+                        yt_url = fallback_url
+                        result = await downloader.download_media(
+                            yt_url,
+                            Platform.YOUTUBE,
+                            tmp_dir,
+                            quality=user_settings.video_quality,
+                        )
                     item = next((i for i in result.items if i.media_type == "video"), result.items[0])
                     await loader.set_stage(3, t(lang, "loading_step_uploading"))
                     med_token = action_store.put(

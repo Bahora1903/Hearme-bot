@@ -73,7 +73,7 @@ class ChartsService:
 
         tracks = await self._fetch_apple_rss(chart_type)
         if not tracks:
-            tracks = self._build_fallback(chart_type)
+            return self._build_fallback(chart_type)
 
         await self._repo.save_charts_cache(
             chart_type,
@@ -87,7 +87,7 @@ class ChartsService:
         url = f"https://rss.marketingtools.apple.com/api/v2/{country}/music/{feed}/25/songs.json"
         try:
             async with self._session.get(
-                url, timeout=aiohttp.ClientTimeout(total=10)
+                url, timeout=aiohttp.ClientTimeout(total=15)
             ) as resp:
                 if resp.status != 200:
                     return []
